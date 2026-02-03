@@ -3,52 +3,69 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Refined therapy-focused dark theme with deeper, calmer colors */
+/* Refined therapy-focused dark theme with premium cosmic palette */
 :root {
-  --background: oklch(0.06 0.015 250);
-  --foreground: oklch(0.92 0.01 250);
-  --card: oklch(0.09 0.015 250);
-  --card-foreground: oklch(0.92 0.01 250);
-  --popover: oklch(0.09 0.015 250);
-  --popover-foreground: oklch(0.92 0.01 250);
-  --primary: oklch(0.65 0.12 210);
+  /* Core backgrounds - deeper, calmer */
+  --background: oklch(0.05 0.018 255);
+  --foreground: oklch(0.93 0.008 250);
+  --card: oklch(0.08 0.02 255);
+  --card-foreground: oklch(0.93 0.008 250);
+  --popover: oklch(0.07 0.02 255);
+  --popover-foreground: oklch(0.93 0.008 250);
+
+  /* Primary - soft violet for interactive elements */
+  --primary: oklch(0.68 0.14 280);
   --primary-foreground: oklch(0.98 0 0);
-  --secondary: oklch(0.14 0.015 250);
+
+  /* Secondary - muted background surfaces */
+  --secondary: oklch(0.12 0.018 255);
   --secondary-foreground: oklch(0.88 0 0);
-  --muted: oklch(0.16 0.015 250);
-  --muted-foreground: oklch(0.55 0.015 250);
-  --accent: oklch(0.55 0.14 190);
+
+  /* Muted - for subtle text and borders */
+  --muted: oklch(0.14 0.015 255);
+  --muted-foreground: oklch(0.52 0.015 255);
+
+  /* Accent - cyan/teal for highlights */
+  --accent: oklch(0.62 0.16 195);
   --accent-foreground: oklch(0.98 0 0);
+
+  /* New semantic tokens for premium feel */
+  --glow-primary: oklch(0.6 0.18 280 / 0.3);
+  --glow-accent: oklch(0.6 0.2 195 / 0.25);
+  --glow-gold: oklch(0.7 0.16 85 / 0.25);
+  --glass-border: oklch(1 0 0 / 0.06);
+  --glass-bg: oklch(1 0 0 / 0.03);
+
   --destructive: oklch(0.55 0.2 25);
   --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(0.18 0.02 250);
-  --input: oklch(0.14 0.015 250);
-  --ring: oklch(0.55 0.12 210);
+  --border: oklch(0.16 0.02 255);
+  --input: oklch(0.12 0.015 255);
+  --ring: oklch(0.6 0.14 280);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
   --radius: 0.75rem;
-  --sidebar: oklch(0.08 0.015 250);
-  --sidebar-foreground: oklch(0.92 0.01 250);
-  --sidebar-primary: oklch(0.65 0.12 210);
+  --sidebar: oklch(0.06 0.015 255);
+  --sidebar-foreground: oklch(0.93 0.008 250);
+  --sidebar-primary: oklch(0.68 0.14 280);
   --sidebar-primary-foreground: oklch(0.98 0 0);
-  --sidebar-accent: oklch(0.14 0.015 250);
+  --sidebar-accent: oklch(0.12 0.018 255);
   --sidebar-accent-foreground: oklch(0.88 0 0);
-  --sidebar-border: oklch(0.18 0.02 250);
-  --sidebar-ring: oklch(0.55 0.12 210);
+  --sidebar-border: oklch(0.16 0.02 255);
+  --sidebar-ring: oklch(0.6 0.14 280);
 }
 
-/* Added orb glow animation */
+/* Enhanced orb animations with smoother timing */
 @keyframes orb-pulse {
   0%,
   100% {
     transform: scale(1);
-    opacity: 0.8;
+    opacity: 0.85;
   }
   50% {
-    transform: scale(1.05);
+    transform: scale(1.04);
     opacity: 1;
   }
 }
@@ -56,21 +73,37 @@
 @keyframes orb-glow {
   0%,
   100% {
-    box-shadow: 0 0 60px 20px oklch(0.6 0.15 200 / 0.4), 0 0 100px 40px oklch(0.5 0.18 180 / 0.2), 0 0 140px 60px
-      oklch(0.7 0.12 220 / 0.1);
+    box-shadow: 0 0 50px 15px oklch(0.55 0.16 280 / 0.35), 0 0 90px 35px oklch(0.5 0.18 195 / 0.2), 0 0 130px 55px
+      oklch(0.6 0.12 255 / 0.1);
   }
   50% {
-    box-shadow: 0 0 80px 30px oklch(0.65 0.18 200 / 0.5), 0 0 120px 50px oklch(0.55 0.2 180 / 0.3), 0 0 160px 70px
-      oklch(0.75 0.15 220 / 0.15);
+    box-shadow: 0 0 70px 25px oklch(0.6 0.18 280 / 0.45), 0 0 110px 45px oklch(0.55 0.2 195 / 0.28), 0 0 150px 65px
+      oklch(0.65 0.14 255 / 0.15);
   }
+}
+
+/* New shimmer animation for premium effects */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.animate-shimmer {
+  background: linear-gradient(90deg, transparent 0%, oklch(1 0 0 / 0.05) 50%, transparent 100%);
+  background-size: 200% 100%;
+  animation: shimmer 3s ease-in-out infinite;
 }
 
 .animate-orb-pulse {
-  animation: orb-pulse 4s ease-in-out infinite;
+  animation: orb-pulse 5s ease-in-out infinite;
 }
 
 .animate-orb-glow {
-  animation: orb-glow 4s ease-in-out infinite;
+  animation: orb-glow 5s ease-in-out infinite;
 }
 
 /* Added Adaptain Avatar animations */
@@ -238,22 +271,60 @@
 }
 
 /* Added float animation for OrbitaAdaptain orb */
+/* Enhanced float animation with subtler motion */
 @keyframes float {
   0%,
   100% {
     transform: translateY(0px);
   }
   50% {
-    transform: translateY(-12px);
+    transform: translateY(-8px);
   }
 }
 
 .animate-float {
-  animation: float 4s ease-in-out infinite;
+  animation: float 5s ease-in-out infinite;
 }
 
 .animate-float-fast {
-  animation: float 2s ease-in-out infinite;
+  animation: float 2.5s ease-in-out infinite;
+}
+
+/* New glass morphism utilities */
+.glass-card {
+  background: oklch(1 0 0 / 0.03);
+  backdrop-filter: blur(12px);
+  border: 1px solid oklch(1 0 0 / 0.06);
+}
+
+.glass-card-elevated {
+  background: linear-gradient(135deg, oklch(1 0 0 / 0.04) 0%, oklch(1 0 0 / 0.02) 100%);
+  backdrop-filter: blur(16px);
+  border: 1px solid oklch(1 0 0 / 0.08);
+  box-shadow: 0 4px 24px oklch(0 0 0 / 0.3), inset 0 0.5px 0 oklch(1 0 0 / 0.1);
+}
+
+/* Premium glow shadows */
+.glow-primary {
+  box-shadow: 0 0 20px var(--glow-primary);
+}
+
+.glow-accent {
+  box-shadow: 0 0 20px var(--glow-accent);
+}
+
+.glow-gold {
+  box-shadow: 0 0 20px var(--glow-gold);
+}
+
+/* Hover lift effect */
+.hover-lift {
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.hover-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 30px oklch(0 0 0 / 0.4);
 }
 
 /* Added gentle breathing animation for avatar ambient effect */
@@ -315,7 +386,8 @@
   .animate-float-fast,
   .animate-breathe,
   /* Added artifact-glow to reduced motion list */
-    .animate-artifact-glow {
+    .animate-artifact-glow,
+  .animate-shimmer {
     animation: none !important;
   }
 }
@@ -337,6 +409,11 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-glow-primary: var(--glow-primary);
+  --color-glow-accent: var(--glow-accent);
+  --color-glow-gold: var(--glow-gold);
+  --color-glass-border: var(--glass-border);
+  --color-glass-bg: var(--glass-bg);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);

@@ -42,8 +42,7 @@ import type { Insight } from "@/lib/adaptain/insight"
 import { loadHistory, getSessionCount, appendJournalEntry, getUserProfile } from "@/lib/adaptain/storage"
 import { normalizeStateLabel, normalizeNervousSystem, stateToSpokenPhrase } from "@/lib/adaptain/label-normalizer"
 import { toast } from "react-hot-toast"
-
-// ... existing code for InsightCard ...
+import { KeyInsightMotif } from "./key-insight-motif"
 
 interface InsightCardProps {
   insight: string
@@ -95,7 +94,10 @@ export function SummaryCard({ sessionState, onClose, onEndSession }: SummaryCard
         {sessionState.keyInsight && (
           <div className="rounded-md bg-muted/50 p-2">
             <p className="text-xs text-muted-foreground mb-1">Kluczowy wgląd:</p>
-            <p className="text-sm text-foreground/90">{sessionState.keyInsight}</p>
+            <div className="flex items-start gap-2">
+              <KeyInsightMotif text={sessionState.keyInsight} size={20} className="mt-0.5 shrink-0" />
+              <p className="text-sm text-foreground/90">{sessionState.keyInsight}</p>
+            </div>
           </div>
         )}
         <div className="flex gap-2">
@@ -111,8 +113,6 @@ export function SummaryCard({ sessionState, onClose, onEndSession }: SummaryCard
     </Card>
   )
 }
-
-// ... existing code for TrendsSection ...
 
 interface SessionReportProps {
   sessionState: SessionState
@@ -521,7 +521,10 @@ export function SessionReport({
                   {language === "pl" ? "Kluczowy wgląd" : "Key Insight"}
                 </h4>
                 <div className="rounded-md bg-amber-500/10 border border-amber-500/20 p-2">
-                  <p className="text-sm text-foreground/90">{reportData.key_insight}</p>
+                  <div className="flex items-start gap-2">
+                    <KeyInsightMotif text={reportData.key_insight} size={22} className="mt-0.5 shrink-0" />
+                    <p className="text-sm text-foreground/90">{reportData.key_insight}</p>
+                  </div>
                 </div>
               </div>
             )}

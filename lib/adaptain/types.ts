@@ -46,6 +46,97 @@ export type RelationalPattern = "anxious-attachment" | "avoidant-attachment" | "
 
 export type ReadinessForChange = "low" | "medium" | "high"
 
+// ============================================================================
+// v958: ADAPTIVE THERAPY MODE — Central configuration for conversation fluidity
+// ============================================================================
+export type AdaptiveTherapyModeType = "exploration" | "deepening" | "integration" | "support" | "celebration"
+
+export type VoiceStyleType = "curious" | "validating" | "affirming" | "reflective"
+
+export interface AdaptiveTherapyMode {
+  mode: AdaptiveTherapyModeType
+  allowedStyles: VoiceStyleType[]
+  depthFlexibility: "strict" | "flexible" | "open"
+  fallbackBehavior: "gentle_prompt" | "curious_invite" | "affirm_and_invite"
+  bypassConditions: {
+    lowDepthInsight: boolean      // Allow response at depth 1
+    positiveEmotion: boolean      // Allow exploration of positive states
+    noRevealMarkers: boolean      // Allow implicit reveal detection
+    neutralInput: boolean         // Allow engagement with neutral statements
+  }
+}
+
+// v958: Default adaptive mode for fluid conversations
+export const DEFAULT_ADAPTIVE_MODE: AdaptiveTherapyMode = {
+  mode: "exploration",
+  allowedStyles: ["curious", "validating", "affirming", "reflective"],
+  depthFlexibility: "flexible",
+  fallbackBehavior: "curious_invite",
+  bypassConditions: {
+    lowDepthInsight: true,
+    positiveEmotion: true,
+    noRevealMarkers: true,
+    neutralInput: true
+  }
+}
+
+// v958: Create adaptive mode based on context
+export function createAdaptiveMode(
+  sessionIntent: string | undefined,
+  emotionalIntensity: number,
+  turnCount: number
+): AdaptiveTherapyMode {
+  // Deep sessions get stricter mode
+  if (sessionIntent === "DEEP_TRANSFORMATION" || sessionIntent === "PROCESS_INSIGHT") {
+    return {
+      mode: "deepening",
+      allowedStyles: ["curious", "reflective", "validating"],
+      depthFlexibility: "flexible",
+      fallbackBehavior: "gentle_prompt",
+      bypassConditions: {
+        lowDepthInsight: true,  // v958: Still allow soft responses
+        positiveEmotion: true,  // v958: Allow positive exploration
+        noRevealMarkers: true,
+        neutralInput: true
+      }
+    }
+  }
+  
+  // High emotional intensity needs support mode
+  if (emotionalIntensity > 0.7) {
+    return {
+      mode: "support",
+      allowedStyles: ["validating", "affirming", "curious"],
+      depthFlexibility: "flexible",
+      fallbackBehavior: "gentle_prompt",
+      bypassConditions: {
+        lowDepthInsight: true,
+        positiveEmotion: true,
+        noRevealMarkers: true,
+        neutralInput: true
+      }
+    }
+  }
+  
+  // Early turns get open exploration mode
+  if (turnCount <= 3) {
+    return {
+      mode: "exploration",
+      allowedStyles: ["curious", "validating", "affirming"],
+      depthFlexibility: "open",
+      fallbackBehavior: "curious_invite",
+      bypassConditions: {
+        lowDepthInsight: true,
+        positiveEmotion: true,
+        noRevealMarkers: true,
+        neutralInput: true
+      }
+    }
+  }
+  
+  return DEFAULT_ADAPTIVE_MODE
+}
+
 export interface ClinicalReasoning {
   dominant_emotional_state: string
   nervous_system_state: NervousSystemState
@@ -241,6 +332,17 @@ export interface SessionProgressMeta {
   stage: SessionProgressStage
 }
 
+export interface DialogueMemory {
+  lastAssistantQuestion: string | null
+  lastUserTone: { label: "calm" | "tense" | "angry" | "sad" | "joy" | "neutral"; intensity: number } | null
+  lastTopic: string | null
+  openLoop: string | null
+  lastAssistantOpener: "hear" | "sounds" | "other"
+  sessionVector: "relief" | "clarity" | "action" | null
+  osCoreSpineStage?: "problem" | "protective" | "costs" | "integration" | null
+  osCoreLastMove?: "clarify" | "narrow" | "reflect_mechanism" | "decision_question" | "stabilize" | null
+}
+
 export interface SessionState {
   stage: SessionFlowStage
   progress: number // 0-100
@@ -263,6 +365,7 @@ export interface SessionState {
   extractedReport: ExtractedReportData | null
   session_phase?: SessionPhase // Add session_phase for conversation phase awareness
   session_meta?: SessionProgressMeta
+  dialogueMemory?: DialogueMemory
 }
 
 export interface GptDerivedSignals {
@@ -326,6 +429,13 @@ export interface GptSignals {
     | "unknown"
   readiness_for_change: "low" | "medium" | "high"
   narrative_style?: "analytical" | "emotional" | "chaotic" | "minimal" | "reflective"
+  // v935: Extended GptSignals for deeper therapeutic intelligence
+  detected_insight_type?: "cognitive" | "emotional" | "somatic" | null
+  detected_causal_links?: string[]
+  cognitive_stage_suggestion?: "RECOGNIZE" | "DEEPEN" | "REVEAL" | "REFLECT" | "INTEGRATE" | "CLOSE" | null
+  recommended_voice_style?: "validating" | "curious" | "reflective" | "confronting" | "reframing" | "affirming" | null
+  session_goal_detected?: "venting" | "understanding" | "solving" | "support" | "integration" | null
+  depth_recommendation?: number | null
 }
 
 export interface PersistentInterventionRecord {

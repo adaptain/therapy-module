@@ -44,27 +44,41 @@ import {
   getCustomFolders,
   getUserProfile,
   updateSession,
+  isValidUUID,
+  getStorageNamespace,
 } from "@/lib/adaptain/storage"
+import {
+  listSessionRunsForUser,
+  getSessionRunFull,
+  deleteSessionRun,
+  updateSessionRunMeta,
+  type SessionRunRow,
+} from "@/lib/adaptain/supabase-storage"
+import { useProfile } from "@/lib/hooks/use-profile"
 import type { SessionSummary, FullSession } from "@/lib/adaptain/types"
+import { KeyInsightMotif } from "@/components/therapy/key-insight-motif"
+import { handleExportSession } from "@/lib/adaptain/export" // Import handleExportSession
 
 const DEFAULT_FOLDERS = ["All", "Therapy", "Relacje", "Sen", "Praca"]
 
-function formatDate(ts: number): string {
-  return new Date(ts).toLocaleDateString("pl-PL", {
+function formatDate(ts: number | string): string {
+  const date = typeof ts === "string" ? new Date(ts) : new Date(ts)
+  return date.toLocaleDateString("pl-PL", {
     day: "numeric",
     month: "short",
     year: "numeric",
   })
 }
 
-function formatTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString("pl-PL", {
+function formatTime(ts: number | string): string {
+  const date = typeof ts === "string" ? new Date(ts) : new Date(ts)
+  return date.toLocaleTimeString("pl-PL", {
     hour: "2-digit",
     minute: "2-digit",
   })
 }
 
-function formatDuration(seconds?: number): string {
+function formatDuration(seconds?: number | null): string {
   if (!seconds) return "--"
   const mins = Math.floor(seconds / 60)
   const secs = seconds % 60
@@ -83,6 +97,21 @@ function getEmotionColor(label?: string): string {
     mixed: "text-purple-400",
   }
   return colors[label || ""] || "text-muted-foreground"
+}
+
+function supabaseRowToSummary(row: SessionRunRow): SessionSummary {
+  return {
+    id: row.id,
+    startedAt: new Date(row.started_at).getTime(),
+    completedAt: row.ended_at ? new Date(row.ended_at).getTime() : undefined,
+    durationSec: row.duration_seconds || undefined,
+    startSignals: row.start_signals || undefined,
+    endSignals: row.end_signals || undefined,
+    keyInsight: row.key_insight || undefined,
+    module: "therapy" as const,
+    folder: row.folder || undefined,
+    tags: row.tags || [],
+  }
 }
 
 function groupSessionsByDate(sessions: SessionSummary[]): Record<string, SessionSummary[]> {
@@ -112,8 +141,47 @@ function groupSessionsByDate(sessions: SessionSummary[]): Record<string, Session
   return groups
 }
 
+function DevIsolationBanner({
+  authUserId,
+  email,
+  dataSource,
+  sessionsCount,
+  lastLoadedAt,
+  storageNamespace,
+}: {
+  authUserId: string | null
+  email: string | null
+  dataSource: "supabase" | "local"
+  sessionsCount: number
+  lastLoadedAt: Date | null
+  storageNamespace: string
+}) {
+  if (process.env.NODE_ENV === "production") return null
+
+  return (
+    <div className="mb-4 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-mono">
+      <div className="font-semibold text-amber-400 mb-1">DEV: Session Isolation Debug</div>
+      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-muted-foreground">
+        <span>auth_user_id:</span>
+        <span className="text-foreground">{authUserId?.slice(0, 8) || "null"}...</span>
+        <span>email:</span>
+        <span className="text-foreground">{email || "null"}</span>
+        <span>dataSource:</span>
+        <span className={dataSource === "supabase" ? "text-green-400" : "text-amber-400"}>{dataSource}</span>
+        <span>sessions_count:</span>
+        <span className="text-foreground">{sessionsCount}</span>
+        <span>last_loaded_at:</span>
+        <span className="text-foreground">{lastLoadedAt?.toLocaleTimeString() || "never"}</span>
+        <span>storage_namespace:</span>
+        <span className="text-foreground">{storageNamespace}</span>
+      </div>
+    </div>
+  )
+}
+
 function HistoryContent() {
   const router = useRouter()
+  const { profile, loading: profileLoading, user } = useProfile()
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [selectedSession, setSelectedSession] = useState<FullSession | null>(null)
   const [showDetail, setShowDetail] = useState(false)
@@ -126,11 +194,75 @@ function HistoryContent() {
   const [tagInput, setTagInput] = useState("")
   const [lang, setLang] = useState<"pl" | "en">("pl")
   const [isGeneratingReport, setIsGeneratingReport] = useState(false)
+  const [dataSource, setDataSource] = useState<"supabase" | "local">("local")
+  const [isLoadingSessions, setIsLoadingSessions] = useState(true)
+  const [lastLoadedAt, setLastLoadedAt] = useState<Date | null>(null)
+
+  const isDev = process.env.NODE_ENV === "development"
 
   useEffect(() => {
-    const profile = getUserProfile()
-    setLang(profile.preferredLang)
-    setSessions(listSessions().sort((a, b) => b.startedAt - a.startedAt))
+    async function loadSessions() {
+      setIsLoadingSessions(true)
+
+      const hasValidUserId = isValidUUID(profile?.id)
+
+      if (isDev) {
+        console.log("[history] Loading sessions:", {
+          profileId: profile?.id,
+          hasValidUserId,
+          userEmail: user?.email,
+          profileLoading,
+          storageNamespace: getStorageNamespace(),
+        })
+      }
+
+      if (hasValidUserId && profile?.id) {
+        try {
+          const supabaseSessions = await listSessionRunsForUser(profile.id, 50)
+
+          if (isDev) {
+            console.log("[history] Supabase returned:", {
+              count: supabaseSessions.length,
+              userId: profile.id,
+              firstSessionUserId: supabaseSessions[0]?.user_id,
+            })
+          }
+
+          const converted = supabaseSessions.map(supabaseRowToSummary)
+          setSessions(converted.sort((a, b) => b.startedAt - a.startedAt))
+          setDataSource("supabase")
+          setLastLoadedAt(new Date())
+          setIsLoadingSessions(false)
+          return
+        } catch (err) {
+          console.error("[history] Supabase load error:", err)
+          setSessions([])
+          setDataSource("supabase")
+          setLastLoadedAt(new Date())
+          setIsLoadingSessions(false)
+          return
+        }
+      }
+
+      if (isDev) {
+        console.log("[history] Using local storage for anonymous user")
+      }
+
+      const localSessions = listSessions().sort((a, b) => b.startedAt - a.startedAt)
+      setSessions(localSessions)
+      setDataSource("local")
+      setLastLoadedAt(new Date())
+      setIsLoadingSessions(false)
+    }
+
+    if (!profileLoading) {
+      loadSessions()
+    }
+  }, [profile, profileLoading, isDev, user?.email])
+
+  useEffect(() => {
+    const localProfile = getUserProfile()
+    setLang(localProfile.preferredLang)
     setCustomFolders(getCustomFolders())
   }, [])
 
@@ -147,8 +279,7 @@ function HistoryContent() {
         (s) =>
           s.keyInsight?.toLowerCase().includes(query) ||
           s.tags?.some((t) => t.toLowerCase().includes(query)) ||
-          s.startSignals?.emotional_label?.toLowerCase().includes(query) ||
-          s.endSignals?.emotional_label?.toLowerCase().includes(query),
+          formatDate(s.startedAt).toLowerCase().includes(query),
       )
     }
 
@@ -157,18 +288,67 @@ function HistoryContent() {
 
   const groupedSessions = useMemo(() => groupSessionsByDate(filteredSessions), [filteredSessions])
 
-  const handleOpenSession = (id: string) => {
-    const full = getSession(id)
-    if (full) {
-      setSelectedSession(full)
-      setTitleInput((full as any).title || "")
+  const handleSelectSession = async (id: string) => {
+    if (dataSource === "supabase" && profile?.id) {
+      try {
+        const { session, messages } = await getSessionRunFull(id, profile.id)
+        if (session) {
+          const fullSession: FullSession = {
+            id: session.id,
+            startedAt: new Date(session.started_at).getTime(),
+            completedAt: session.ended_at ? new Date(session.ended_at).getTime() : undefined,
+            durationSec: session.duration_seconds || undefined,
+            startSignals: session.start_signals || undefined,
+            endSignals: session.end_signals || undefined,
+            keyInsight: session.key_insight || undefined,
+            module: "therapy",
+            folder: session.folder || undefined,
+            tags: session.tags || [],
+            turns: messages.map((m) => ({
+              id: m.id,
+              role: m.role as "user" | "assistant",
+              text: m.content,
+              ts: new Date(m.created_at).getTime(),
+              lang: m.lang as "pl" | "en",
+              source: m.source as "text" | "stt",
+            })),
+            interventions: [],
+            report: session.report || undefined,
+          }
+          setSelectedSession(fullSession)
+          setTitleInput(fullSession.keyInsight || "")
+          setShowDetail(true)
+          return
+        }
+      } catch (err) {
+        console.error("[history] Failed to load session from Supabase:", err)
+      }
+    }
+
+    const session = getSession(id)
+    if (session) {
+      setSelectedSession(session)
+      setTitleInput(session.keyInsight || "")
       setShowDetail(true)
     }
   }
 
-  const handleDeleteSession = (id: string) => {
+  const handleDeleteSession = async (id: string) => {
+    if (dataSource === "supabase" && profile?.id) {
+      const success = await deleteSessionRun(id, profile.id)
+      if (success) {
+        setSessions((prev) => prev.filter((s) => s.id !== id))
+        setDeleteConfirm(null)
+        if (selectedSession?.id === id) {
+          setShowDetail(false)
+          setSelectedSession(null)
+        }
+        return
+      }
+    }
+
     deleteSession(id)
-    setSessions(listSessions().sort((a, b) => b.startedAt - a.startedAt))
+    setSessions((prev) => prev.filter((s) => s.id !== id))
     setDeleteConfirm(null)
     if (selectedSession?.id === id) {
       setShowDetail(false)
@@ -176,17 +356,21 @@ function HistoryContent() {
     }
   }
 
-  const handleExportSession = (session: FullSession) => {
-    const json = JSON.stringify(session, null, 2)
-    const blob = new Blob([json], { type: "application/json" })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = `session-${session.id}-${formatDate(session.startedAt)}.json`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+  const handleSaveFolder = async (folder: string) => {
+    if (!selectedSession) return
+
+    if (dataSource === "supabase" && profile?.id) {
+      const success = await updateSessionRunMeta(selectedSession.id, profile.id, { folder })
+      if (success) {
+        setSelectedSession((prev) => (prev ? { ...prev, folder } : prev))
+        setSessions((prev) => prev.map((s) => (s.id === selectedSession.id ? { ...s, folder } : s)))
+        return
+      }
+    }
+
+    updateSessionMeta(selectedSession.id, { folder })
+    setSelectedSession((prev) => (prev ? { ...prev, folder } : prev))
+    setSessions((prev) => prev.map((s) => (s.id === selectedSession.id ? { ...s, folder } : s)))
   }
 
   const handleSaveTitle = () => {
@@ -218,9 +402,7 @@ function HistoryContent() {
 
   const handleSetFolder = (folder: string) => {
     if (selectedSession) {
-      updateSessionMeta(selectedSession.id, { folder })
-      setSelectedSession({ ...selectedSession, folder })
-      setSessions(listSessions().sort((a, b) => b.startedAt - a.startedAt))
+      handleSaveFolder(folder)
     }
   }
 
@@ -248,14 +430,12 @@ function HistoryContent() {
 
       const reportData = await response.json()
 
-      // Save report to storage
       updateSession(selectedSession.id, {
         report: reportData,
         reportVersion: 1,
         reportGeneratedAt: Date.now(),
       })
 
-      // Update local state
       setSelectedSession({
         ...selectedSession,
         report: reportData,
@@ -273,7 +453,20 @@ function HistoryContent() {
 
   return (
     <div className="flex h-screen flex-col bg-background">
-      {/* Header */}
+      {isDev && profile && (
+        <div className="bg-amber-500/10 border-b border-amber-500/30 px-4 py-2 text-xs font-mono text-amber-400">
+          <span className="font-bold">[DEV]</span>
+          {" auth_user_id: "}
+          {profile.id?.slice(0, 8)}...
+          {" | email: "}
+          {user?.email}
+          {" | sessions: "}
+          {sessions.length}
+          {" | source: "}
+          {dataSource}
+        </div>
+      )}
+
       <header className="flex items-center justify-between border-b border-border/30 px-6 py-4">
         <div className="flex items-center gap-4">
           <Link href="/therapy">
@@ -288,7 +481,6 @@ function HistoryContent() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {/* Link to Journal */}
           <Link href="/journal">
             <Button variant="ghost" size="sm">
               <BookOpen className="mr-2 h-4 w-4" />
@@ -299,160 +491,177 @@ function HistoryContent() {
             <Plus className="mr-2 h-4 w-4" />
             Nowa sesja
           </Button>
-          <Button variant="outline" size="sm" onClick={() => handleExportSession(selectedSession)}>
+          <Button variant="outline" size="sm" onClick={() => selectedSession && handleExportSession(selectedSession)}>
             <Download className="mr-2 h-4 w-4" />
             Eksportuj JSON
           </Button>
         </div>
       </header>
 
-      <div className="flex flex-col lg:flex-row">
-        <aside className="w-full border-b border-border/30 bg-card/20 p-4 lg:w-56 lg:border-b-0 lg:border-r lg:min-h-[calc(100vh-57px)]">
-          <div className="relative mb-4">
-            <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/40" />
-            <Input
-              placeholder={lang === "pl" ? "Szukaj..." : "Search..."}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-8 pl-9 bg-background/30 border-border/30 text-sm placeholder:text-muted-foreground/40"
-            />
-          </div>
+      <main className="container mx-auto px-4 py-6 max-w-6xl">
+        <DevIsolationBanner
+          authUserId={profile?.id || null}
+          email={user?.email || null}
+          dataSource={dataSource}
+          sessionsCount={sessions.length}
+          lastLoadedAt={lastLoadedAt}
+          storageNamespace={getStorageNamespace()}
+        />
 
-          <div className="space-y-0.5">
-            <p className="mb-2 text-[10px] font-medium uppercase text-muted-foreground/40 tracking-wider">
-              {lang === "pl" ? "Foldery" : "Folders"}
-            </p>
-            {allFolders.map((folder) => (
-              <button
-                key={folder}
-                onClick={() => setSelectedFolder(folder)}
-                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs transition-colors ${
-                  selectedFolder === folder
-                    ? "bg-primary/15 text-primary"
-                    : "text-muted-foreground/60 hover:bg-white/[0.03] hover:text-muted-foreground"
-                }`}
-              >
-                <Folder className="h-3.5 w-3.5" />
-                {folder}
-                {folder !== "All" && (
-                  <span className="ml-auto text-[10px] opacity-50">
-                    {sessions.filter((s) => s.folder === folder || (!s.folder && folder === "Therapy")).length}
+        <div className="flex flex-col lg:flex-row">
+          <aside className="w-full border-b border-border/30 bg-card/20 p-4 lg:w-56 lg:border-b-0 lg:border-r lg:min-h-[calc(100vh-57px)]">
+            <div className="relative mb-4">
+              <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/40" />
+              <Input
+                placeholder={lang === "pl" ? "Szukaj..." : "Search..."}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="h-8 pl-9 bg-background/30 border-border/30 text-sm placeholder:text-muted-foreground/40"
+              />
+            </div>
+
+            <div className="space-y-0.5">
+              <p className="mb-2 text-[10px] font-medium uppercase text-muted-foreground/40 tracking-wider">
+                {lang === "pl" ? "Foldery" : "Folders"}
+              </p>
+              {allFolders.map((folder) => (
+                <button
+                  key={folder}
+                  onClick={() => setSelectedFolder(folder)}
+                  className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs transition-colors ${
+                    selectedFolder === folder
+                      ? "bg-primary/15 text-primary"
+                      : "text-muted-foreground/60 hover:bg-white/[0.03] hover:text-muted-foreground"
+                  }`}
+                >
+                  <Folder className="h-3.5 w-3.5" />
+                  {folder}
+                  {folder !== "All" && (
+                    <span className="ml-auto text-[10px] opacity-50">
+                      {sessions.filter((s) => s.folder === folder || (!s.folder && folder === "Therapy")).length}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-6 rounded-xl bg-secondary/20 p-3">
+              <p className="mb-2 text-[10px] font-medium uppercase text-muted-foreground/40 tracking-wider">
+                {lang === "pl" ? "Statystyki" : "Stats"}
+              </p>
+              <div className="space-y-1.5 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground/60">{lang === "pl" ? "Wszystkie" : "Total"}</span>
+                  <span className="font-medium text-foreground/70">{sessions.length}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground/60">{lang === "pl" ? "Ten tydzień" : "This week"}</span>
+                  <span className="font-medium text-foreground/70">
+                    {groupedSessions["Dzisiaj"].length + groupedSessions["Ten tydzień"].length}
                   </span>
-                )}
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-6 rounded-xl bg-secondary/20 p-3">
-            <p className="mb-2 text-[10px] font-medium uppercase text-muted-foreground/40 tracking-wider">
-              {lang === "pl" ? "Statystyki" : "Stats"}
-            </p>
-            <div className="space-y-1.5 text-xs">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground/60">{lang === "pl" ? "Wszystkie" : "Total"}</span>
-                <span className="font-medium text-foreground/70">{sessions.length}</span>
+                </div>
               </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground/60">{lang === "pl" ? "Ten tydzień" : "This week"}</span>
-                <span className="font-medium text-foreground/70">
-                  {groupedSessions["Dzisiaj"].length + groupedSessions["Ten tydzień"].length}
+            </div>
+          </aside>
+
+          <main className="flex-1 p-4 md:p-6">
+            {isLoadingSessions ? (
+              <div className="flex items-center justify-center py-12">
+                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                <span className="ml-2 text-muted-foreground">
+                  {lang === "pl" ? "Ładowanie historii..." : "Loading history..."}
                 </span>
               </div>
-            </div>
-          </div>
-        </aside>
+            ) : filteredSessions.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-20 text-center">
+                <History className="h-10 w-10 text-muted-foreground/30 mb-4" />
+                <p className="text-sm font-medium text-muted-foreground/60">
+                  {lang === "pl" ? "Brak sesji" : "No sessions"}
+                </p>
+                <p className="text-xs text-muted-foreground/40 mt-1">
+                  {lang === "pl" ? "Rozpocznij nową sesję" : "Start a new session"}
+                </p>
+                <Button onClick={() => router.push("/therapy")} className="mt-4 h-8 gap-1.5 rounded-full px-3 text-xs">
+                  <Plus className="h-3.5 w-3.5" />
+                  {lang === "pl" ? "Nowa sesja" : "New session"}
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-8">
+                {Object.entries(groupedSessions).map(
+                  ([group, groupSessions]) =>
+                    groupSessions.length > 0 && (
+                      <div key={group}>
+                        <h2 className="mb-3 text-xs font-medium text-muted-foreground/50 uppercase tracking-wider">
+                          {group}
+                        </h2>
+                        <div className="space-y-2">
+                          {groupSessions.map((session) => (
+                            <div
+                              key={session.id}
+                              className="group rounded-xl bg-card/30 p-4 transition-all hover:bg-card/50 cursor-pointer"
+                              onClick={() => handleSelectSession(session.id)}
+                            >
+                              <div className="flex items-start justify-between gap-4">
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-2 text-[10px] text-muted-foreground/50 mb-2">
+                                    <span className="flex items-center gap-1">
+                                      <Calendar className="h-3 w-3" />
+                                      {formatDate(session.startedAt)}
+                                    </span>
+                                    <span>·</span>
+                                    <span>{formatTime(session.startedAt)}</span>
+                                    <span>·</span>
+                                    <span>{formatDuration(session.durationSec)}</span>
+                                  </div>
 
-        <main className="flex-1 p-4 md:p-6">
-          {filteredSessions.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-20 text-center">
-              <History className="h-10 w-10 text-muted-foreground/30 mb-4" />
-              <p className="text-sm font-medium text-muted-foreground/60">
-                {lang === "pl" ? "Brak sesji" : "No sessions"}
-              </p>
-              <p className="text-xs text-muted-foreground/40 mt-1">
-                {lang === "pl" ? "Rozpocznij nową sesję" : "Start a new session"}
-              </p>
-              <Button onClick={() => router.push("/therapy")} className="mt-4 h-8 gap-1.5 rounded-full px-3 text-xs">
-                <Plus className="h-3.5 w-3.5" />
-                {lang === "pl" ? "Nowa sesja" : "New session"}
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-8">
-              {Object.entries(groupedSessions).map(
-                ([group, groupSessions]) =>
-                  groupSessions.length > 0 && (
-                    <div key={group}>
-                      <h2 className="mb-3 text-xs font-medium text-muted-foreground/50 uppercase tracking-wider">
-                        {group}
-                      </h2>
-                      <div className="space-y-2">
-                        {groupSessions.map((session) => (
-                          <div
-                            key={session.id}
-                            className="group rounded-xl bg-card/30 p-4 transition-all hover:bg-card/50 cursor-pointer"
-                            onClick={() => handleOpenSession(session.id)}
-                          >
-                            <div className="flex items-start justify-between gap-4">
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-2 text-[10px] text-muted-foreground/50 mb-2">
-                                  <span className="flex items-center gap-1">
-                                    <Calendar className="h-3 w-3" />
-                                    {formatDate(session.startedAt)}
-                                  </span>
-                                  <span>·</span>
-                                  <span>{formatTime(session.startedAt)}</span>
-                                  <span>·</span>
-                                  <span>{formatDuration(session.durationSec)}</span>
+                                  <div className="flex items-center gap-2 mb-2">
+                                    <span
+                                      className={`text-xs font-medium ${getEmotionColor(session.startSignals?.emotional_label)}`}
+                                    >
+                                      {session.startSignals?.emotional_label || "—"}
+                                    </span>
+                                    <ChevronRight className="h-3 w-3 text-muted-foreground/30" />
+                                    <span
+                                      className={`text-xs font-medium ${getEmotionColor(session.endSignals?.emotional_label)}`}
+                                    >
+                                      {session.endSignals?.emotional_label || "—"}
+                                    </span>
+                                  </div>
+
+                                  {session.keyInsight && (
+                                    <p className="text-xs text-foreground/60 line-clamp-1">
+                                      &ldquo;{session.keyInsight}&rdquo;
+                                    </p>
+                                  )}
                                 </div>
 
-                                <div className="flex items-center gap-2 mb-2">
-                                  <span
-                                    className={`text-xs font-medium ${getEmotionColor(session.startSignals?.emotional_label)}`}
+                                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      setDeleteConfirm(session.id)
+                                    }}
+                                    className="h-7 w-7 rounded-full text-muted-foreground/40 hover:text-destructive hover:bg-destructive/10"
                                   >
-                                    {session.startSignals?.emotional_label || "—"}
-                                  </span>
-                                  <ChevronRight className="h-3 w-3 text-muted-foreground/30" />
-                                  <span
-                                    className={`text-xs font-medium ${getEmotionColor(session.endSignals?.emotional_label)}`}
-                                  >
-                                    {session.endSignals?.emotional_label || "—"}
-                                  </span>
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </Button>
                                 </div>
-
-                                {session.keyInsight && (
-                                  <p className="text-xs text-foreground/60 line-clamp-1">
-                                    &ldquo;{session.keyInsight}&rdquo;
-                                  </p>
-                                )}
-                              </div>
-
-                              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    setDeleteConfirm(session.id)
-                                  }}
-                                  className="h-7 w-7 rounded-full text-muted-foreground/40 hover:text-destructive hover:bg-destructive/10"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </Button>
                               </div>
                             </div>
-                          </div>
-                        ))}
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  ),
-              )}
-            </div>
-          )}
-        </main>
-      </div>
+                    ),
+                )}
+              </div>
+            )}
+          </main>
+        </div>
+      </main>
 
-      {/* Dialog unchanged */}
       <Dialog open={showDetail} onOpenChange={setShowDetail}>
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-hidden flex flex-col">
           {selectedSession && (
@@ -577,7 +786,10 @@ function HistoryContent() {
                           <p className="text-xs font-medium text-amber-400 mb-1">
                             {lang === "pl" ? "Kluczowy wgląd" : "Key Insight"}
                           </p>
-                          <p className="text-sm">{selectedSession.keyInsight}</p>
+                          <div className="flex items-start gap-2">
+                            <KeyInsightMotif text={selectedSession.keyInsight} size={22} className="mt-0.5 shrink-0" />
+                            <p className="text-sm">{selectedSession.keyInsight}</p>
+                          </div>
                         </div>
                       )}
 
@@ -756,11 +968,19 @@ function HistoryContent() {
               </Tabs>
 
               <DialogFooter className="flex-shrink-0 gap-2">
-                <Button variant="outline" onClick={() => handleExportSession(selectedSession)} className="gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => selectedSession && handleExportSession(selectedSession)}
+                  className="gap-2"
+                >
                   <Download className="h-4 w-4" />
                   {lang === "pl" ? "Eksportuj JSON" : "Export JSON"}
                 </Button>
-                <Button variant="destructive" onClick={() => setDeleteConfirm(selectedSession.id)} className="gap-2">
+                <Button
+                  variant="destructive"
+                  onClick={() => setDeleteConfirm(selectedSession?.id || "")}
+                  className="gap-2"
+                >
                   <Trash2 className="h-4 w-4" />
                   {lang === "pl" ? "Usuń" : "Delete"}
                 </Button>
@@ -796,7 +1016,13 @@ function HistoryContent() {
 
 export default function HistoryPage() {
   return (
-    <Suspense fallback={null}>
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-background flex items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        </div>
+      }
+    >
       <HistoryContent />
     </Suspense>
   )

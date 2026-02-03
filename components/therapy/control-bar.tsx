@@ -12,11 +12,14 @@ import {
   SkipForward,
   Volume2,
   VolumeX,
+  Volume1,
   RotateCcw,
   MoreHorizontal,
   Send,
+  Loader2,
 } from "lucide-react"
-import type { VoiceState } from "./therapy-screen"
+import type { VoiceState, VoiceMode } from "./therapy-screen"
+import type { MicState } from "./therapy-screen"
 import {
   Dialog,
   DialogContent,
@@ -30,13 +33,14 @@ interface ControlBarProps {
   isPlaying: boolean
   isRecording: boolean
   voiceState: VoiceState
+  micState?: MicState
   onMicToggle: () => void
   onPlayPause: () => void
   onStop: () => void
   onSaveInsight: () => void
   onEndSession: () => void
-  audioEnabled: boolean
-  onToggleAudio: () => void
+  voiceMode: VoiceMode
+  onVoiceModeChange: (mode: VoiceMode) => void
   onSkipVoice: () => void
   onSkipStep: () => void
   hasMessages: boolean
@@ -45,19 +49,21 @@ interface ControlBarProps {
   disabled?: boolean
   onSendMessage?: (text: string) => void
   onStopRecording?: () => void
+  isPlayingReflection?: boolean
 }
 
 export function ControlBar({
   isPlaying,
   isRecording,
   voiceState,
+  micState = "idle",
   onMicToggle,
   onPlayPause,
   onStop,
   onSaveInsight,
   onEndSession,
-  audioEnabled,
-  onToggleAudio,
+  voiceMode,
+  onVoiceModeChange,
   onSkipVoice,
   onSkipStep,
   hasMessages,
@@ -66,14 +72,68 @@ export function ControlBar({
   disabled = false,
   onSendMessage,
   onStopRecording,
+  isPlayingReflection,
 }: ControlBarProps) {
-  const isBusy = disabled || voiceState === "thinking" || voiceState === "speaking"
+  const isBusy = disabled || voiceState === "thinking" || voiceState === "speaking" || micState === "processing"
   const isSpeaking = voiceState === "speaking" || isPlaying
 
   const [showSkipToast, setShowSkipToast] = useState(false)
   const [showResetModal, setShowResetModal] = useState(false)
   const [showBottomSheet, setShowBottomSheet] = useState(false)
   const [text, setText] = useState("")
+
+  const cycleVoiceMode = () => {
+    const modes: VoiceMode[] = ["off", "on_demand", "auto"]
+    const currentIndex = modes.indexOf(voiceMode)
+    const nextIndex = (currentIndex + 1) % modes.length
+    onVoiceModeChange(modes[nextIndex])
+  }
+
+  const getVoiceModeIcon = () => {
+    switch (voiceMode) {
+      case "off":
+        return <VolumeX className="h-4 w-4" />
+      case "on_demand":
+        return <Volume1 className="h-4 w-4" />
+      case "auto":
+        return <Volume2 className="h-4 w-4" />
+    }
+  }
+
+  const getVoiceModeLabel = () => {
+    switch (voiceMode) {
+      case "off":
+        return language === "pl" ? "Głos: WYŁ" : "Voice: OFF"
+      case "on_demand":
+        return language === "pl" ? "Głos: Na żądanie" : "Voice: On demand"
+      case "auto":
+        return language === "pl" ? "Głos: AUTO" : "Voice: AUTO"
+    }
+  }
+
+  const getVoiceModeColorClass = () => {
+    switch (voiceMode) {
+      case "off":
+        return "text-muted-foreground/40"
+      case "on_demand":
+        return "text-amber-500/70"
+      case "auto":
+        return "text-primary/60"
+    }
+  }
+
+  const getMicLabel = () => {
+    if (micState === "processing") {
+      return language === "pl" ? "Przetwarzam…" : "Processing…"
+    }
+    if (micState === "speaking") {
+      return language === "pl" ? "Mów…" : "Speak…"
+    }
+    if (micState === "listening" || isRecording) {
+      return language === "pl" ? "Słucham…" : "Listening…"
+    }
+    return language === "pl" ? "Zacznij mówić" : "Start speaking"
+  }
 
   const handleSend = () => {
     if (!text.trim() || !onSendMessage) return
@@ -115,7 +175,6 @@ export function ControlBar({
     <footer
       className={`relative flex flex-col gap-3 bg-transparent px-4 py-4 md:py-5 pb-[calc(1rem+env(safe-area-inset-bottom))] transition-opacity duration-200 ${disabled ? "pointer-events-none opacity-40" : ""}`}
     >
-      {/* Skip toast */}
       {showSkipToast && (
         <div className="absolute -top-10 right-4 animate-in fade-in slide-in-from-bottom-2 duration-200">
           <div className="rounded-full bg-card/80 px-3 py-1.5 text-xs text-primary/80 shadow-lg backdrop-blur-md">
@@ -129,32 +188,51 @@ export function ControlBar({
 
       {onSendMessage && (
         <div className="flex items-center gap-3 w-full max-w-lg mx-auto p-1.5 rounded-full bg-white/[0.03] backdrop-blur-sm border border-white/[0.06]">
-          {/* Mic button with subtle glow */}
           <button
             type="button"
             onClick={onMicToggle}
             disabled={isBusy}
             className={`relative h-11 w-11 rounded-full flex items-center justify-center transition-all duration-300 ${
-              isRecording
-                ? "bg-red-500/20 text-red-400 shadow-[0_0_20px_rgba(239,68,68,0.4),inset_0_0_12px_rgba(239,68,68,0.2)]"
-                : "bg-gradient-to-br from-primary/20 to-primary/10 text-primary shadow-[0_0_16px_rgba(168,85,247,0.25),inset_0_0_8px_rgba(168,85,247,0.1)] hover:shadow-[0_0_24px_rgba(168,85,247,0.35)]"
+              micState === "processing"
+                ? "bg-blue-500/20 text-blue-400"
+                : micState === "speaking"
+                  ? "bg-green-500/20 text-green-400 shadow-[0_0_20px_rgba(34,197,94,0.4),inset_0_0_12px_rgba(34,197,94,0.2)]"
+                  : isRecording
+                    ? "bg-amber-500/20 text-amber-400 shadow-[0_0_20px_rgba(245,158,11,0.4),inset_0_0_12px_rgba(245,158,11,0.2)]"
+                    : "bg-gradient-to-br from-primary/20 to-primary/10 text-primary shadow-[0_0_16px_rgba(168,85,247,0.25),inset_0_0_8px_rgba(168,85,247,0.1)] hover:shadow-[0_0_24px_rgba(168,85,247,0.35)]"
             } disabled:opacity-40 disabled:cursor-not-allowed`}
           >
-            {isRecording && <span className="absolute inset-0 rounded-full animate-ping bg-red-500/30" />}
-            {isRecording ? <MicOff className="h-5 w-5 relative z-10" /> : <Mic className="h-5 w-5 relative z-10" />}
+            {micState === "speaking" && <span className="absolute inset-0 rounded-full animate-ping bg-green-500/30" />}
+            {isRecording && micState !== "speaking" && micState !== "processing" && (
+              <span className="absolute inset-0 rounded-full animate-ping bg-amber-500/30" />
+            )}
+            {micState === "processing" ? (
+              <Loader2 className="h-5 w-5 relative z-10 animate-spin" />
+            ) : isRecording ? (
+              <MicOff className="h-5 w-5 relative z-10" />
+            ) : (
+              <Mic className="h-5 w-5 relative z-10" />
+            )}
           </button>
 
-          {/* Text input with rounded corners and soft styling */}
           <input
             type="text"
             placeholder={
-              isRecording
+              micState === "processing"
                 ? language === "pl"
-                  ? "Nagrywam... (pisz aby przerwać)"
-                  : "Recording... (type to stop)"
-                : language === "pl"
-                  ? "Napisz lub mów…"
-                  : "Type or speak…"
+                  ? "Przetwarzam..."
+                  : "Processing..."
+                : micState === "speaking"
+                  ? language === "pl"
+                    ? "Mów... (auto-wyślę po ciszy)"
+                    : "Speak... (auto-send on silence)"
+                  : isRecording
+                    ? language === "pl"
+                      ? "Słucham... (pisz aby przerwać)"
+                      : "Listening... (type to stop)"
+                    : language === "pl"
+                      ? "Napisz lub mów…"
+                      : "Type or speak…"
             }
             value={text}
             onChange={handleTyping}
@@ -163,7 +241,6 @@ export function ControlBar({
             className="flex-1 h-11 bg-transparent border-0 px-4 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:ring-0 disabled:opacity-40"
           />
 
-          {/* Send button - floating neon arrow */}
           <button
             type="button"
             onClick={handleSend}
@@ -183,15 +260,17 @@ export function ControlBar({
         <Button
           variant="ghost"
           size="icon"
-          className={`h-9 w-9 rounded-full ${audioEnabled ? "text-primary/60" : "text-muted-foreground/40"} hover:bg-white/[0.03]`}
-          onClick={onToggleAudio}
-          title={audioEnabled ? "Wyłącz audio" : "Włącz audio"}
+          className={`h-9 w-9 rounded-full ${getVoiceModeColorClass()} hover:bg-white/[0.03] relative group`}
+          onClick={cycleVoiceMode}
+          title={getVoiceModeLabel()}
           disabled={disabled}
         >
-          {audioEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          {getVoiceModeIcon()}
+          <span className="absolute -top-8 left-1/2 -translate-x-1/2 px-2 py-1 bg-card/90 rounded text-[10px] whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
+            {getVoiceModeLabel()}
+          </span>
         </Button>
 
-        {/* Only show large mic button if no text input provided */}
         {!onSendMessage && (
           <Button
             variant={isRecording ? "destructive" : "ghost"}
@@ -269,7 +348,6 @@ export function ControlBar({
           <span>{language === "pl" ? "Zakończ" : "End"}</span>
         </Button>
 
-        {/* Bottom sheet trigger button */}
         <Button
           variant="ghost"
           size="icon"
@@ -281,7 +359,6 @@ export function ControlBar({
         </Button>
       </div>
 
-      {/* Reset confirmation dialog */}
       <Dialog open={showResetModal} onOpenChange={setShowResetModal}>
         <DialogContent className="border-border/50 bg-card/95 backdrop-blur-md max-w-[90vw] sm:max-w-sm">
           <DialogHeader>
@@ -316,20 +393,47 @@ export function ControlBar({
             aria-label="Close menu"
           />
 
-          {/* Bottom sheet */}
           <div className="absolute bottom-0 inset-x-0 animate-in slide-in-from-bottom-12 duration-500 ease-out">
             <div className="h-12 bg-gradient-to-t from-black/60 via-black/30 to-transparent blur-sm" />
 
             <div className="relative bg-neutral-900/95 backdrop-blur-xl rounded-t-[28px] border-t border-white/[0.1] shadow-[0_-12px_60px_rgba(0,0,0,0.6),0_-4px_20px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,215,0,0.1),inset_0_0_40px_rgba(0,0,0,0.3)] pb-[env(safe-area-inset-bottom)]">
               <div className="absolute inset-x-0 -top-1 h-1 bg-gradient-to-r from-transparent via-primary/30 to-transparent animate-pulse opacity-60" />
 
-              {/* Handle bar */}
               <div className="flex justify-center pt-3 pb-2">
                 <div className="w-12 h-1.5 rounded-full bg-white/25 shadow-inner" />
               </div>
 
-              {/* Menu items */}
               <div className="px-4 pb-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 min-h-[56px] px-4 py-3.5 rounded-2xl bg-white/[0.04] border border-white/[0.06]">
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 rounded-xl bg-primary/15 flex items-center justify-center shadow-inner">
+                      {getVoiceModeIcon()}
+                    </div>
+                    <span className="text-base text-white/90 font-medium">
+                      {language === "pl" ? "Tryb głosu" : "Voice mode"}
+                    </span>
+                  </div>
+                  <div className="flex gap-1">
+                    {(["off", "on_demand", "auto"] as VoiceMode[]).map((mode) => (
+                      <button
+                        key={mode}
+                        onClick={() => onVoiceModeChange(mode)}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                          voiceMode === mode
+                            ? mode === "off"
+                              ? "bg-muted-foreground/20 text-white"
+                              : mode === "on_demand"
+                                ? "bg-amber-500/20 text-amber-400"
+                                : "bg-primary/20 text-primary"
+                            : "bg-white/[0.04] text-white/50 hover:bg-white/[0.08]"
+                        }`}
+                      >
+                        {mode === "off" ? "OFF" : mode === "on_demand" ? (language === "pl" ? "RĘCZ" : "MAN") : "AUTO"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -369,7 +473,7 @@ export function ControlBar({
                     setShowResetModal(true)
                   }}
                   disabled={disabled || !hasMessages || isBusy}
-                  className="w-full flex items-center gap-4 min-h-[56px] px-4 py-3.5 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] active:scale-[0.97] border border-white/[0.06] hover:border-white/[0.12] transition-all duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed shadow-[inset_0_1px_0_rgba(255,215,0,0.06),0_2px_8px_rgba(0,0,0,0.2)] hover:shadow-[inset_0_1px_1px_rgba(255,215,0,0.15),0_4px_16px_rgba(0,0,0,0.3)]"
+                  className="w-full flex items-center gap-4 min-h-[56px] px-4 py-3.5 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] active:scale-[0.97] border border-white/[0.06] hover:border-white/[0.12] transition-all duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed shadow-[inset_0_1px_0_rgba(255,215,0,0.06),0_2px_8px_rgba(0,0,0,0.2)] hover:shadow-[inset_0_1px_1px_rgba(255,215,0,0.15),0_4px_20px_rgba(0,0,0,0.3)]"
                 >
                   <div className="h-10 w-10 rounded-xl bg-purple-500/15 flex items-center justify-center shadow-inner">
                     <RotateCcw className="h-5 w-5 text-purple-400/90" />

@@ -8,6 +8,7 @@ import type { GptSignals, InsightLevel } from "./types"
 import { analyzeAndGenerateReflection } from "./therapeutic-knowledge-base"
 import { SessionContextMemory, ReflectionTimingPolicy, detectCausalLinks, type CausalLink } from "./session-memory"
 import { buildNarrativeThreads, type NarrativeThread } from "./narrative-engine"
+import type { ConversationMode, InsightFocus } from "./os-core"
 
 export type InsightType = "emotional" | "cognitive"
 
@@ -27,6 +28,8 @@ export interface Insight {
   insightLevel: InsightLevel
   category: InsightCategory
   depth: InsightDepth
+  hasResolution?: boolean
+  quote?: string
 }
 
 export interface AggregatedInsights {
@@ -159,6 +162,45 @@ const INSIGHT_INDICATORS_PL = [
   "ma związek z",
   "to ze sobą łączy",
   "wszystko się łączy",
+  // v786: Behavioral change signals
+  "próbowałem",
+  "próbuję",
+  "spróbowałem",
+  "spróbowałam",
+  "zacząłem",
+  "zaczęłam",
+  "zaczynam",
+  "chcę zacząć",
+  "postanowiłem",
+  "postanowiłam",
+  "zdecydowałem",
+  "zdecydowałam",
+  "pierwszy raz",
+  "po raz pierwszy",
+  "udało mi się",
+  "nie udało mi się",
+  "zmieniłem",
+  "zmieniłam",
+  "zmieniam",
+  // v786: Intent/block signals
+  "nie wiem jak",
+  "nie potrafię",
+  "boję się",
+  "obawiam się",
+  "chciałbym",
+  "chciałabym",
+  "muszę się nauczyć",
+  "nie umiem",
+  "trudno mi",
+  "ciężko mi",
+  // v786: Assertiveness signals
+  "mówić głośniej",
+  "powiedzieć nie",
+  "wyrazić zdanie",
+  "odmówić",
+  "postawić granicę",
+  "bronić się",
+  "stanąć w obronie",
 ]
 
 const INSIGHT_INDICATORS_EN = [
@@ -451,6 +493,29 @@ const SOMATIC_MARKERS_EN = [
   "cold",
   "shaking",
   "trembling",
+]
+
+// v790: Pattern-based insight detection with regex rules
+const INSIGHT_PATTERN_RULES = [
+  // Causal patterns (A → B relationships)
+  { regex: /od tamtej pory|od tego czasu|przez to|dlatego|w związku z tym|skutkiem tego/i, boost: 0.4, type: "causal" as const },
+  { regex: /zawsze gdy|kiedy.*to|jeśli.*to|za każdym razem gdy/i, boost: 0.35, type: "behavioral" as const },
+  
+  // Relational patterns (family, relationships)
+  { regex: /mój ojciec|moja matka|moi rodzice|mój partner|moja żona|mój mąż|moja mama|mój tata/i, boost: 0.3, type: "relational" as const },
+  { regex: /jako dziecko|w dzieciństwie|gdy byłem mały|gdy byłam mała|kiedy byłem dzieckiem/i, boost: 0.35, type: "developmental" as const },
+  
+  // Identity patterns
+  { regex: /nie wiem kim jestem|kim naprawdę jestem|odklejony od siebie|nie czuję się sobą|odcięty od siebie/i, boost: 0.4, type: "identity" as const },
+  { regex: /nie jestem sobą|straciłem siebie|straciłam siebie|nie poznaję siebie/i, boost: 0.35, type: "identity" as const },
+  
+  // Behavioral change/avoidance patterns
+  { regex: /raczej milczę|unikam|wycofuję się|boję się mówić|nie mówię|nie potrafię powiedzieć/i, boost: 0.35, type: "avoidance" as const },
+  { regex: /krzyczał|krzyczała|krzyki|karał|karała|bił|biła|uderzał/i, boost: 0.4, type: "trauma" as const },
+  
+  // Connection patterns
+  { regex: /wydaje.*odklejone|odklejony|odcięty|odłączony|disconnected/i, boost: 0.35, type: "dissociation" as const },
+  { regex: /wszystko.*robię.*wydaje się|nic nie ma sensu|bez sensu/i, boost: 0.3, type: "meaning" as const },
 ]
 
 // Meta-question filter - ignore questions about insights
@@ -1108,6 +1173,16 @@ export function detectInsight(
     }
   }
 
+  // v790: Pattern-based insight detection with regex rules
+  let detectedPatternType: string | null = null
+  for (const rule of INSIGHT_PATTERN_RULES) {
+    if (rule.regex.test(lowerInput)) {
+      confidence += rule.boost
+      detectedPatternType = rule.type
+      console.log(`[v790_PATTERN] Matched: ${rule.type} (+${rule.boost})`)
+    }
+  }
+
   // GPT signals boost
   if (gptSignals) {
     if (gptSignals.readiness_for_change === "high") confidence += 0.15
@@ -1133,13 +1208,15 @@ export function detectInsight(
   const type = classifyInsightType(userInput, language)
   const category = classifyInsightCategory(userInput, language)
 
-  const isInsight = confidence >= 0.25 && type !== null
+  // v810: Lowered threshold and soft insight concept
+  const isInsight = confidence >= 0.20 && type !== null
+  const isSoftInsight = confidence >= 0.15 && confidence < 0.20 && type !== null
 
   console.log(
-    `[v0] insight check: "${userInput.slice(0, 50)}..." confidence: ${confidence.toFixed(2)} isInsight: ${isInsight}`,
+  `[v0] insight check: "${userInput.slice(0, 50)}..." confidence: ${confidence.toFixed(2)} isInsight: ${isInsight}${isSoftInsight ? " (soft)" : ""}`,
   )
 
-  return { isInsight, confidence, type: isInsight ? type : null, category }
+  return { isInsight: isInsight || isSoftInsight, confidence, type: (isInsight || isSoftInsight) ? type : null, category }
 }
 
 /**
@@ -1174,6 +1251,8 @@ export function createInsight(
     insightLevel,
     category,
     depth,
+    hasResolution: false,
+    quote: "",
   }
 }
 
@@ -1181,6 +1260,14 @@ export function createInsight(
  * Generate a note for an insight
  */
 export function generateInsightNote(type: InsightType, level: InsightLevel, language: "pl" | "en"): string {
+  console.log("[AWARENESS_GUARD]", {
+    type,
+    level,
+    language,
+    hasValidType: type === "cognitive" || type === "emotional",
+    path: "generateInsightNote",
+  })
+
   const notes: Record<InsightType, Record<InsightLevel, Record<"pl" | "en", string>>> = {
     cognitive: {
       awareness: {
@@ -1220,7 +1307,10 @@ export function generateInsightNote(type: InsightType, level: InsightLevel, lang
     },
   }
 
-  return notes[type][level][language]
+  const safeType: InsightType = type === "cognitive" || type === "emotional" ? type : "cognitive"
+  const safeLevel: InsightLevel = notes[safeType][level] ? level : "awareness"
+
+  return notes[safeType][safeLevel][language]
 }
 
 /**
@@ -1412,3 +1502,148 @@ export function generateTherapeuticSummaryWithMeta(
 }
 
 export { SessionContextMemory, ReflectionTimingPolicy } from "./session-memory"
+
+export type ResolutionType = "acceptance" | "action" | "reframe" | "integration"
+
+export interface ResolutionPlan {
+  insightRef: string
+  type: ResolutionType
+  suggestedAction: string
+  supportingStatement: string
+  followUpQuestion: string
+  tone: "calm" | "encouraging" | "grounding"
+}
+
+/**
+ * Generate a resolution plan based on detected insight
+ * Maps insight category and depth to actionable next steps
+ * 
+ * v957: Now provides soft guidance for depth:1 instead of returning null
+ */
+export function generateResolution(
+  insight: Insight,
+  context: { flowMode: "explore" | "deepen" | "integrate"; conflict?: number },
+): ResolutionPlan | null {
+  // v957: Handle null insight case
+  if (!insight) {
+    console.log(`[v957] generateResolution: No insight provided — returning null`)
+    return null
+  }
+  
+  // v957: For depth < 2, provide soft guidance instead of blocking
+  if (insight.depth < 2) {
+    console.log(`[v957] generateResolution: Low depth (${insight.depth}) — providing soft guidance plan`)
+    return {
+      insightRef: insight.id || "soft-guidance",
+      type: "reflection",
+      suggestedAction: "Zostań z tym, co się pojawia. Nie musi to być od razu jasne.",
+      supportingStatement: "To naturalne, że niektóre rzeczy trudno uchwycić słowami.",
+      followUpQuestion: "Od czego chciałbyś zacząć? Możemy iść powoli.",
+      tone: "calm",
+    }
+  }
+
+  const resolution: ResolutionPlan = {
+    insightRef: insight.id,
+    type: "reflection",
+    suggestedAction: "",
+    supportingStatement: "",
+    followUpQuestion: "",
+    tone: "calm",
+  }
+
+  // Determine resolution type based on insight category and depth
+  if (insight.category === "somatic") {
+    resolution.type = "action"
+    resolution.tone = "grounding"
+  } else if (insight.category === "emotional" && insight.depth >= 4) {
+    resolution.type = "integration"
+    resolution.tone = "encouraging"
+  } else if (insight.category === "cognitive" && insight.depth >= 3) {
+    resolution.type = "reframe"
+    resolution.tone = "calm"
+  } else if (context.flowMode === "integrate") {
+    resolution.type = "integration"
+    resolution.tone = "encouraging"
+  } else {
+    resolution.type = "acceptance"
+    resolution.tone = "calm"
+  }
+
+  // Generate content based on insight text and type
+  const textLower = insight.userText.toLowerCase()
+
+  // Pattern-specific resolutions
+  if (textLower.includes("ważna część mnie") || textLower.includes("important part of me")) {
+    resolution.suggestedAction =
+      "Wzmocnij to, co daje Ci poczucie znaczenia. Możesz dziś zrobić jedną małą rzecz, która kontynuuje ten wątek."
+    resolution.supportingStatement = "To, co zauważyłeś/aś, jest wartościowe."
+    resolution.followUpQuestion = "Co byłoby najmniejszym krokiem w tym kierunku?"
+  } else if (textLower.includes("wzorzec") || textLower.includes("pattern") || textLower.includes("powtarza")) {
+    resolution.suggestedAction =
+      "Zauważenie wzorca to pierwszy krok do zmiany. Następnym może być obserwacja, kiedy się pojawia."
+    resolution.supportingStatement = "To duża rzecz - zobaczyć coś, co dotąd działało poza świadomością."
+    resolution.followUpQuestion = "Kiedy ostatnio zauważyłeś/aś ten wzorzec w działaniu?"
+  } else if (insight.category === "emotional") {
+    resolution.suggestedAction =
+      "Zastanów się, jaka emocja się pojawia, kiedy to zauważasz – i co możesz z nią zrobić w bezpieczny sposób."
+    resolution.supportingStatement = "Emocje niosą ważne informacje o Twoich potrzebach."
+    resolution.followUpQuestion = "Co ta emocja próbuje Ci powiedzieć?"
+  } else if (insight.category === "somatic") {
+    resolution.suggestedAction = "Skieruj uwagę na ciało. Co by pomogło mu się teraz odprężyć?"
+    resolution.supportingStatement = "Ciało często wie więcej niż umysł."
+    resolution.followUpQuestion = "Gdzie w ciele to teraz czujesz?"
+  } else if (insight.category === "cognitive") {
+    resolution.suggestedAction = "Spróbuj zobaczyć tę myśl z dystansu – jak obserwator, nie jako uczestnik."
+    resolution.supportingStatement = "Myśli to nie fakty – to interpretacje, które można zbadać."
+    resolution.followUpQuestion = "Gdybyś miał/a spojrzeć na to z boku – co byś zobaczył/a?"
+  } else {
+    resolution.suggestedAction = "Zrób jedną małą rzecz, która wspiera Twój rozwój w tym kierunku."
+    resolution.supportingStatement = "Każdy krok naprzód ma znaczenie."
+    resolution.followUpQuestion = "Co byłoby dla Ciebie najbardziej wspierające teraz?"
+  }
+
+  // High conflict override
+  if (context.conflict && context.conflict > 0.7) {
+    resolution.tone = "grounding"
+    resolution.supportingStatement = "To dużo naraz. Możemy iść powoli."
+  }
+
+  return resolution
+}
+
+// --- v631-pre: Adaptive Insight Depth Control ---
+export interface InsightAnalysisContext {
+  mode?: ConversationMode
+  insightDepthTarget?: number
+  insightFocus?: InsightFocus
+}
+
+export function adjustInsightDepthByMode(context: InsightAnalysisContext): void {
+  const mode = context?.mode
+
+  if (mode === "THERAPEUTIC") {
+    context.insightDepthTarget ??= 5
+    context.insightFocus ??= "emotional_causal"
+    return
+  }
+  if (mode === "ACTION_PLANNING") {
+    context.insightDepthTarget ??= 3
+    context.insightFocus ??= "behavioral_sequence"
+    return
+  }
+  if (mode === "GENERAL") {
+    context.insightDepthTarget ??= 2
+    context.insightFocus ??= "informational"
+    return
+  }
+  if (mode === "SYSTEM") {
+    context.insightDepthTarget ??= 1
+    context.insightFocus ??= "technical"
+    return
+  }
+
+  // fallback
+  context.insightDepthTarget ??= 3
+  context.insightFocus ??= "balanced"
+}

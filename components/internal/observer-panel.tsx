@@ -9,7 +9,6 @@ import {
   AlertCircle,
   ArrowRight,
   Layers,
-  Copy,
   ChevronDown,
   ChevronRight,
   Map,
@@ -20,6 +19,7 @@ import {
   Minimize2,
   Maximize2,
   VolumeX,
+  Play,
 } from "lucide-react"
 import type { DevReport } from "@/lib/internal/dev-observer"
 import { generateImprovementSuggestion, analyzeScreenshotForErrors } from "@/lib/internal/observer-context"
@@ -32,13 +32,15 @@ import {
 import { undoLastChange } from "@/lib/internal/undo-log"
 import {
   generateDevVoiceSummary,
-  speakText,
-  cancelSpeech,
   type DevReportData,
   type RoadmapItemData,
 } from "@/lib/internal/generate-voice-summary"
 import { speakWithFennek, stopFennekSpeech } from "@/lib/tts/elevenlabs"
-import IdeaInspector from "@/components/dev/IdeaInspector"
+import { FullAuditPanel } from "@/components/diagnostics/full-audit-panel"
+import { ErrorBoundary } from "@/components/internal/ErrorBoundary"
+
+const safeArray = <T,>(x: T[] | undefined | null): T[] => (Array.isArray(x) ? x : [])
+const safeLen = (x: unknown[] | undefined | null): number => (Array.isArray(x) ? x.length : 0)
 
 interface RoadmapItem {
   id: string
@@ -107,30 +109,26 @@ export function ObserverPanel({ report, onClose }: ObserverPanelProps) {
   const [copied, setCopied] = useState(false)
   const [roadmapOpen, setRoadmapOpen] = useState(false)
   const [expandedItems, setExpandedItems] = useState<Set<number>>(new Set())
-  const [activeSuggestion, setActiveSuggestion] = useState<{ id: string; text: string } | null>(null)
-  const [customIdea, setCustomIdea] = useState("")
-  const [ideaFeedback, setIdeaFeedback] = useState<string | null>(null)
-  const [generatedPrompt, setGeneratedPrompt] = useState<string | null>(null)
+  const [selectedFeatureIndex, setSelectedFeatureIndex] = useState<number | null>(null)
+  const [improvementSuggestion, setImprovementSuggestion] = useState<string | null>(null)
   const [isMinimized, setIsMinimized] = useState(false)
-  const [isSpeakingVoice, setIsSpeakingVoice] = useState(false)
-  const [screenshotFeedback, setScreenshotFeedback] = useState<string | null>(null)
+  const [isSpeaking, setIsSpeaking] = useState(false)
+  const [isSpeakingRoadmapItem, setIsSpeakingRoadmapItem] = useState<number | null>(null)
+  const [dragActive, setDragActive] = useState(false)
+  const [screenshotAnalysis, setScreenshotAnalysis] = useState<string | null>(null)
   const [isAnalyzingScreenshot, setIsAnalyzingScreenshot] = useState(false)
-  const [isDragging, setIsDragging] = useState(false)
-  const [undoStatus, setUndoStatus] = useState<string | null>(null)
-  const [isDraggingMinimized, setIsDraggingMinimized] = useState(false)
-  const [minimizedFeedback, setMinimizedFeedback] = useState<string | null>(null)
-  const [speakingItemId, setSpeakingItemId] = useState<string | null>(null)
-
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [showFullAudit, setShowFullAudit] = useState(false)
+  const [isDragging, setIsDragging] = useState(false) // Declare the isDragging variable
 
-  const handleCopy = () => {
-    const text = formatReportAsText(report)
+  const copyToClipboard = () => {
+    const text = JSON.stringify(report, null, 2)
     navigator.clipboard.writeText(text)
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
 
-  const toggleRoadmapItem = (index: number) => {
+  const toggleItem = (index: number) => {
     const newSet = new Set(expandedItems)
     if (newSet.has(index)) {
       newSet.delete(index)
@@ -140,623 +138,546 @@ export function ObserverPanel({ report, onClose }: ObserverPanelProps) {
     setExpandedItems(newSet)
   }
 
-  const getStatusBadge = (status: RoadmapItem["status"]) => {
-    switch (status) {
-      case "wdrożone":
-        return "bg-green-500/20 text-green-400"
-      case "w trakcie":
-        return "bg-yellow-500/20 text-yellow-400"
-      case "planowane":
-        return "bg-neutral-500/20 text-neutral-400"
+  const handleFeatureClick = (index: number) => {
+    if (selectedFeatureIndex === index) {
+      setSelectedFeatureIndex(null)
+      setImprovementSuggestion(null)
+    } else {
+      setSelectedFeatureIndex(index)
+      const suggestion = generateImprovementSuggestion(ROADMAP[index].id)
+      setImprovementSuggestion(suggestion)
     }
-  }
-
-  const handleShowSuggestion = (featureId: string) => {
-    const suggestion = generateImprovementSuggestion(featureId)
-    setActiveSuggestion({ id: featureId, text: suggestion })
   }
 
   const handleUndo = async () => {
     const result = undoLastChange()
-
-    if (result.success && result.content) {
-      try {
-        await navigator.clipboard.writeText(result.content)
-        setUndoStatus(result.message)
-      } catch {
-        setUndoStatus("Cofnięto zmianę, ale nie udało się skopiować do schowka.")
-      }
+    if (result.success) {
+      alert(`Cofnięto: ${result.description}`)
     } else {
-      setUndoStatus(result.message)
+      alert("Brak zmian do cofnięcia")
     }
-
-    setTimeout(() => setUndoStatus(null), 5000)
   }
 
-  const handleVoicePlayback = () => {
-    if (isSpeakingVoice) {
-      cancelSpeech()
-      setIsSpeakingVoice(false)
-      return
-    }
-
-    const reportData: DevReportData = {
-      status: report.status,
-      duplications: report.duplications,
-      risks: report.risks,
-      nextAction: report.nextAction,
-    }
-    const roadmapData: RoadmapItemData[] = ROADMAP.map((r) => ({
-      title: r.nazwa,
-      status: r.status,
-    }))
-
-    const summary = generateDevVoiceSummary(reportData, roadmapData, customIdea)
-    speakText(summary, {
-      lang: "pl-PL",
-      rate: 0.95,
-      onEnd: () => setIsSpeakingVoice(false),
-      onError: () => setIsSpeakingVoice(false),
-    })
-    setIsSpeakingVoice(true)
-  }
-
-  const handleSpeakEntry = async (id: string, text: string) => {
-    if (speakingItemId === id) {
+  const handleSpeakSummary = async () => {
+    if (isSpeaking) {
       stopFennekSpeech()
-      setSpeakingItemId(null)
+      setIsSpeaking(false)
       return
     }
 
-    setSpeakingItemId(id)
+    setIsSpeaking(true)
     try {
-      await speakWithFennek(text, "pl")
-    } catch (error) {
-      console.error("Failed to speak:", error)
+      const reportData: DevReportData = {
+        status: report?.status ?? "ok",
+        summary: report?.summary ?? "",
+        recommendations: safeArray(report?.recommendations),
+        risks: safeArray(report?.risks).map((r) => ({
+          type: r.type,
+          severity: r.severity,
+          description: r.description,
+        })),
+      }
+      const summary = generateDevVoiceSummary(reportData)
+      await speakWithFennek(summary, "pl")
     } finally {
-      setSpeakingItemId(null)
+      setIsSpeaking(false)
     }
   }
 
-  const processScreenshotFile = async (file: File) => {
-    if (!file.type.startsWith("image/")) {
-      setScreenshotFeedback("Proszę przesłać plik obrazu.")
+  const handleSpeakRoadmapItem = async (item: RoadmapItemData, index: number) => {
+    if (isSpeakingRoadmapItem === index) {
+      stopFennekSpeech()
+      setIsSpeakingRoadmapItem(null)
       return
     }
 
-    setIsAnalyzingScreenshot(true)
-    setScreenshotFeedback(null)
+    setIsSpeakingRoadmapItem(index)
+    try {
+      const summary = generateDevVoiceSummary(undefined, item)
+      await speakWithFennek(summary, "pl")
+    } finally {
+      setIsSpeakingRoadmapItem(null)
+    }
+  }
 
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault()
+    setDragActive(true)
+    setIsDragging(true) // Update isDragging state
+  }
+
+  const handleDragLeave = () => {
+    setDragActive(false)
+    setIsDragging(false) // Update isDragging state
+  }
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault()
+    setDragActive(false)
+    setIsDragging(false) // Update isDragging state
+    const files = e.dataTransfer.files
+    if (files.length > 0 && files[0].type.startsWith("image/")) {
+      await analyzeImage(files[0])
+    }
+  }
+
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (files && files.length > 0) {
+      await analyzeImage(files[0])
+    }
+  }
+
+  const analyzeImage = async (file: File) => {
+    setIsAnalyzingScreenshot(true)
+    setScreenshotAnalysis(null)
     try {
       const reader = new FileReader()
-      reader.onload = async (event) => {
-        const base64 = event.target?.result as string
-        const feedback = await analyzeScreenshotForErrors(base64)
-        setScreenshotFeedback(feedback)
-        setIsAnalyzingScreenshot(false)
-      }
-      reader.onerror = () => {
-        setScreenshotFeedback("Nie udało się odczytać pliku. Spróbuj ponownie.")
-        setIsAnalyzingScreenshot(false)
+      reader.onload = async () => {
+        const base64 = reader.result as string
+        const analysis = await analyzeScreenshotForErrors(base64)
+        setScreenshotAnalysis(analysis)
       }
       reader.readAsDataURL(file)
-    } catch (error) {
-      setScreenshotFeedback("Wystąpił błąd podczas analizy zrzutu ekranu.")
+    } finally {
       setIsAnalyzingScreenshot(false)
     }
   }
 
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    await processScreenshotFile(file)
-    e.target.value = ""
-  }
-
-  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setIsDragging(false)
-
-    const file = e.dataTransfer?.files?.[0]
-    if (!file) return
-
-    await processScreenshotFile(file)
-    if (isMinimized) {
-      setIsMinimized(false)
+  const getStatusIcon = () => {
+    const statusValue = typeof report?.status === "string" ? report.status : "ok"
+    switch (statusValue) {
+      case "ok":
+        return <CheckCircle className="w-5 h-5 text-emerald-400" />
+      case "warning":
+        return <AlertTriangle className="w-5 h-5 text-amber-400" />
+      case "critical":
+        return <AlertCircle className="w-5 h-5 text-red-400" />
+      default:
+        return <CheckCircle className="w-5 h-5 text-emerald-400" />
     }
   }
 
-  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setIsDragging(true)
+  const getStatusColor = () => {
+    const statusValue = typeof report?.status === "string" ? report.status : "ok"
+    switch (statusValue) {
+      case "ok":
+        return "border-emerald-500/30 bg-emerald-500/10"
+      case "warning":
+        return "border-amber-500/30 bg-amber-500/10"
+      case "critical":
+        return "border-red-500/30 bg-red-500/10"
+      default:
+        return "border-emerald-500/30 bg-emerald-500/10"
+    }
   }
 
-  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setIsDragging(false)
+  if (showFullAudit) {
+    return (
+      <ErrorBoundary label="FullAuditPanel">
+        <FullAuditPanel onClose={() => setShowFullAudit(false)} />
+      </ErrorBoundary>
+    )
   }
 
   if (isMinimized) {
     return (
       <div
-        onDrop={handleDrop}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        className={`
-          fixed bottom-6 right-6 z-[150] flex items-center gap-2 px-4 py-3 
-          bg-neutral-900 border rounded-full shadow-lg transition-all cursor-pointer
-          ${
-            isDraggingMinimized
-              ? "border-amber-400 bg-amber-500/20 scale-110"
-              : "border-amber-500/40 hover:bg-neutral-800 hover:border-amber-500/60"
-          }
-        `}
-        title={isDraggingMinimized ? "Upuść zrzut ekranu" : "Przywróć DEV OBSERVER lub upuść zrzut ekranu"}
+        className="fixed bottom-4 right-4 z-[100] flex items-center gap-2 p-3 rounded-xl border border-emerald-500/30 bg-neutral-900/95 backdrop-blur-xl shadow-2xl cursor-pointer hover:bg-neutral-800/95 transition-colors"
+        onClick={() => setIsMinimized(false)}
       >
-        <button onClick={() => setIsMinimized(false)} className="flex items-center gap-2 group">
-          <Layers className={`w-5 h-5 ${isDraggingMinimized ? "text-amber-300" : "text-amber-400"}`} />
-          <span className={`text-sm font-medium ${isDraggingMinimized ? "text-amber-200" : "text-amber-100"}`}>
-            {isDraggingMinimized ? "Upuść" : "DEV"}
-          </span>
-          <Maximize2 className="w-4 h-4 text-amber-400/60 group-hover:text-amber-400 transition-colors" />
-        </button>
-        {/* Screenshot feedback when minimized */}
-        {screenshotFeedback && (
-          <div className="absolute bottom-full right-0 mb-2 w-64 p-3 bg-neutral-800 border border-amber-500/30 rounded-lg shadow-lg">
-            <p className="text-xs text-amber-100">{screenshotFeedback}</p>
-            <button
-              onClick={() => setScreenshotFeedback(null)}
-              className="absolute top-1 right-1 text-neutral-500 hover:text-neutral-300"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          </div>
-        )}
+        <Layers className="w-4 h-4 text-emerald-400" />
+        <span className="text-sm text-emerald-300">DEV OBSERVER</span>
+        <Maximize2 className="w-4 h-4 text-neutral-400" />
       </div>
     )
   }
 
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="relative w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl bg-neutral-900 border border-amber-500/30 shadow-2xl">
-        {/* Header */}
-        <div className="sticky top-0 z-10 flex items-center justify-between p-4 bg-neutral-900/95 backdrop-blur border-b border-amber-500/20">
-          <div className="flex items-center gap-2">
-            <Layers className="w-5 h-5 text-amber-400" />
-            <h2 className="text-lg font-semibold text-amber-100">DEV OBSERVER</h2>
+    <div
+      className={`fixed inset-y-4 right-4 z-[100] w-[420px] rounded-2xl border ${getStatusColor()} bg-neutral-900/95 backdrop-blur-xl shadow-2xl overflow-hidden flex flex-col ${dragActive ? "ring-2 ring-emerald-400" : ""}`}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between p-4 border-b border-neutral-700/50">
+        <div className="flex items-center gap-3">
+          <div className="p-2 rounded-xl bg-emerald-500/20">
+            <Layers className="w-5 h-5 text-emerald-400" />
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleVoicePlayback}
-              className={`p-2 rounded-lg transition-colors ${
-                isSpeakingVoice
-                  ? "bg-amber-500/30 text-amber-300"
-                  : "hover:bg-neutral-800 text-neutral-400 hover:text-amber-400"
-              }`}
-              title={isSpeakingVoice ? "Zatrzymaj odtwarzanie" : "Odtwórz podsumowanie"}
-            >
-              <Volume2 className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => {
-                navigator.clipboard.writeText(JSON.stringify(report, null, 2))
-              }}
-              className="p-2 hover:bg-neutral-800 rounded-lg transition-colors text-neutral-400 hover:text-amber-400"
-              title="Kopiuj raport"
-            >
-              <Copy className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => setIsMinimized(true)}
-              className="p-2 hover:bg-neutral-800 rounded-lg transition-colors text-neutral-400 hover:text-amber-400"
-              title="Zminimalizuj panel"
-            >
-              <Minimize2 className="w-4 h-4" />
-            </button>
-            <button
-              onClick={onClose}
-              className="p-2 hover:bg-neutral-800 rounded-lg transition-colors text-neutral-400 hover:text-neutral-200"
-            >
-              <X className="w-4 h-4" />
-            </button>
+          <div>
+            <h2 className="text-lg font-semibold text-emerald-100">DEV OBSERVER</h2>
+            <p className="text-xs text-neutral-400">Internal diagnostic panel</p>
           </div>
         </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowFullAudit(true)}
+            className="p-2 hover:bg-emerald-500/20 rounded-lg transition-colors text-emerald-400 hover:text-emerald-300"
+            title="Full OS Layers Audit"
+          >
+            <Play className="w-4 h-4" />
+          </button>
+          <button
+            onClick={handleSpeakSummary}
+            className={`p-2 hover:bg-neutral-800 rounded-lg transition-colors ${isSpeaking ? "text-emerald-400" : "text-neutral-400 hover:text-neutral-200"}`}
+            title={isSpeaking ? "Zatrzymaj" : "Przeczytaj podsumowanie"}
+          >
+            {isSpeaking ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            className="p-2 hover:bg-neutral-800 rounded-lg transition-colors text-neutral-400 hover:text-neutral-200"
+            title="Prześlij screenshot"
+          >
+            <ImageIcon className="w-4 h-4" />
+          </button>
+          <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFileSelect} />
+          <button
+            onClick={handleUndo}
+            className="p-2 hover:bg-neutral-800 rounded-lg transition-colors text-neutral-400 hover:text-neutral-200"
+            title="Cofnij ostatnią zmianę"
+          >
+            <Undo2 className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => setIsMinimized(true)}
+            className="p-2 hover:bg-neutral-800 rounded-lg transition-colors text-neutral-400 hover:text-neutral-200"
+            title="Minimalizuj"
+          >
+            <Minimize2 className="w-4 h-4" />
+          </button>
+          <button
+            onClick={onClose}
+            className="p-2 hover:bg-neutral-800 rounded-lg transition-colors text-neutral-400 hover:text-neutral-200"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
 
-        {/* Content */}
-        <div className="p-6 space-y-6">
-          {/* STATUS - Use centralized translations */}
-          {report.status.length > 0 && (
-            <section>
-              <h3 className="text-sm font-semibold text-amber-300 mb-3 flex items-center gap-2">
-                <CheckCircle className="w-4 h-4" />
-                1. STATUS
-              </h3>
-              <div className="space-y-2">
-                {report.status.map((item, i) => (
+      {/* Content */}
+      <div className="p-6 space-y-6 overflow-y-auto flex-1">
+        {/* STATUS - Use centralized translations */}
+        {safeLen(report?.status) > 0 && (
+          <section>
+            <h3 className="text-sm font-semibold text-amber-300 mb-3 flex items-center gap-2">
+              <CheckCircle className="w-4 h-4" />
+              1. STATUS
+            </h3>
+            <div className="space-y-2">
+              {safeArray(report?.status).map((item, i) => (
+                <div
+                  key={i}
+                  className="flex items-start gap-3 p-3 rounded-lg bg-neutral-900/50 border border-neutral-800"
+                >
                   <div
-                    key={i}
-                    className="flex items-start gap-3 p-3 rounded-lg bg-neutral-900/50 border border-neutral-800"
-                  >
-                    <div
-                      className={`mt-0.5 w-2 h-2 rounded-full flex-shrink-0 ${
-                        item.status === "solid"
-                          ? "bg-green-500"
-                          : item.status === "partial"
-                            ? "bg-yellow-500"
-                            : "bg-red-500"
-                      }`}
-                    />
-                    <div className="flex-1">
-                      <div className="text-sm font-medium text-neutral-200">{item.area}</div>
-                      <div className="text-xs text-neutral-500 mt-0.5">
-                        {STATUS_TRANSLATIONS[item.area] || item.description_PL || item.description}
-                      </div>
+                    className={`mt-0.5 w-2 h-2 rounded-full flex-shrink-0 ${
+                      item.status === "solid"
+                        ? "bg-green-500"
+                        : item.status === "partial"
+                          ? "bg-yellow-500"
+                          : "bg-red-500"
+                    }`}
+                  />
+                  <div className="flex-1">
+                    <div className="text-sm font-medium text-neutral-200">{item.area}</div>
+                    <div className="text-xs text-neutral-500 mt-0.5">
+                      {STATUS_TRANSLATIONS[item.area] || item.description_PL || item.description}
                     </div>
-                    <button
-                      onClick={() =>
-                        handleSpeakEntry(
-                          `status-${i}`,
-                          `${item.area}. ${STATUS_TRANSLATIONS[item.area] || item.description_PL || item.description}`,
-                        )
-                      }
-                      className="flex-shrink-0 p-1.5 rounded-md hover:bg-neutral-800 transition-colors text-neutral-500 hover:text-amber-400"
-                      title="Odtwórz głosowo"
-                    >
-                      {speakingItemId === `status-${i}` ? (
-                        <VolumeX className="w-3.5 h-3.5" />
-                      ) : (
-                        <Volume2 className="w-3.5 h-3.5" />
-                      )}
-                    </button>
                   </div>
-                ))}
-              </div>
-            </section>
-          )}
+                  <button
+                    onClick={() => handleSpeakRoadmapItem({ title: item.area, status: item.status }, i)}
+                    className="flex-shrink-0 p-1.5 rounded-md hover:bg-neutral-800 transition-colors text-neutral-500 hover:text-amber-400"
+                    title="Odtwórz głosowo"
+                  >
+                    {isSpeakingRoadmapItem === i ? (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
-          {/* DUPLICATIONS - Use centralized translations */}
-          {report.duplications.length > 0 && (
-            <section>
-              <h3 className="text-sm font-semibold text-amber-300 mb-3 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4" />
-                2. DUPLIKACJE
-              </h3>
-              <div className="space-y-3">
-                {report.duplications.map((item, i) => (
-                  <div key={i} className="p-3 rounded-lg bg-neutral-900/50 border border-neutral-800">
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="text-sm font-medium text-neutral-200">{item.rule}</div>
-                      <span
-                        className={`text-xs px-2 py-0.5 rounded ${
-                          item.recommendation === "KEEP"
-                            ? "bg-green-500/20 text-green-400"
-                            : item.recommendation === "MERGE"
-                              ? "bg-yellow-500/20 text-yellow-400"
-                              : "bg-red-500/20 text-red-400"
-                        }`}
+        {safeLen(report?.status) === 0 && (
+          <section>
+            <h3 className="text-sm font-semibold text-amber-300 mb-3 flex items-center gap-2">
+              <CheckCircle className="w-4 h-4" />
+              1. STATUS
+            </h3>
+            <div className="text-xs text-neutral-500 italic p-3 rounded-lg bg-neutral-900/50 border border-neutral-800">
+              No status data loaded yet.
+            </div>
+          </section>
+        )}
+
+        {/* DUPLICATIONS - Use centralized translations */}
+        {safeLen(report?.duplications) > 0 && (
+          <section>
+            <h3 className="text-sm font-semibold text-amber-300 mb-3 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4" />
+              2. DUPLIKACJE
+            </h3>
+            <div className="space-y-3">
+              {safeArray(report?.duplications).map((item, i) => (
+                <div key={i} className="p-3 rounded-lg bg-neutral-900/50 border border-neutral-800">
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="text-sm font-medium text-neutral-200">{item.rule}</div>
+                    <span
+                      className={`text-xs px-2 py-0.5 rounded ${
+                        item.recommendation === "KEEP"
+                          ? "bg-green-500/20 text-green-400"
+                          : item.recommendation === "MERGE"
+                            ? "bg-yellow-500/20 text-yellow-400"
+                            : "bg-red-500/20 text-red-400"
+                      }`}
+                    >
+                      {RECOMMENDATION_TRANSLATIONS[item.recommendation] || item.recommendation}
+                    </span>
+                  </div>
+                  <div className="text-xs text-neutral-500 mb-2">
+                    {safeArray(item.locations).map((loc, j) => (
+                      <div key={j} className="flex items-center gap-1">
+                        <ArrowRight className="w-3 h-3 text-neutral-600" />
+                        <code className="text-amber-400/70">{loc}</code>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="text-xs text-neutral-400 italic">{item.details}</div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* RISKS - Use centralized translations */}
+        {safeLen(report?.risks) > 0 && (
+          <section>
+            <h3 className="text-sm font-semibold text-amber-300 mb-3 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4" />
+              3. RYZYKA
+            </h3>
+            <div className="space-y-2">
+              {safeArray(report?.risks).map((item, i) => (
+                <div
+                  key={i}
+                  className="flex items-start gap-3 p-3 rounded-lg bg-neutral-900/50 border border-neutral-800"
+                >
+                  <div
+                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 ${
+                      item.severity === "high"
+                        ? "bg-red-500/20 text-red-400"
+                        : item.severity === "medium"
+                          ? "bg-yellow-500/20 text-yellow-400"
+                          : "bg-neutral-500/20 text-neutral-400"
+                    }`}
+                  >
+                    {SEVERITY_TRANSLATIONS[item.severity] || item.severity.toUpperCase()}
+                  </div>
+                  <div className="flex-1">
+                    <div className="text-xs text-neutral-500 mb-0.5">
+                      {RISK_TYPE_TRANSLATIONS[item.type] || item.type.replace(/_/g, " ")}
+                    </div>
+                    <div className="text-sm text-neutral-300">{item.description}</div>
+                  </div>
+                  <button
+                    onClick={() => handleSpeakRoadmapItem({ title: item.type, status: item.severity }, i)}
+                    className="flex-shrink-0 p-1.5 rounded-md hover:bg-neutral-800 transition-colors text-neutral-500 hover:text-amber-400"
+                    title="Odtwórz głosowo"
+                  >
+                    {isSpeakingRoadmapItem === i ? (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* NEXT ACTION - Polish labels */}
+        {report.nextAction && (
+          <section className="pt-4 border-t border-neutral-800">
+            <h3 className="text-sm font-semibold text-amber-300 mb-2">4. NASTĘPNY KROK</h3>
+            <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
+              <p className="text-sm text-amber-200">{report.nextAction}</p>
+            </div>
+          </section>
+        )}
+
+        {/* Screenshot Analysis Section */}
+        <section className="pt-4 border-t border-neutral-800">
+          <h3 className="text-sm font-semibold text-amber-300 mb-3 flex items-center gap-2">
+            <ImageIcon className="w-4 h-4" />
+            ANALIZA ZRZUTU EKRANU
+          </h3>
+          <p className="text-xs text-neutral-500 mb-3">
+            Prześlij zrzut ekranu z błędem wizualnym, aby uzyskać sugestie naprawy.
+          </p>
+          <div
+            onDrop={handleDrop}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            className={`
+              border-2 border-dashed rounded-lg p-4 transition-all duration-200
+              ${isDragging ? "border-amber-400 bg-amber-500/10" : "border-neutral-700 hover:border-amber-500/40"}
+            `}
+          >
+            <div className="flex flex-col items-center gap-3 text-center">
+              <ImageIcon className={`w-8 h-8 ${isDragging ? "text-amber-400" : "text-neutral-500"}`} />
+              <p className="text-sm text-neutral-400">
+                {isDragging ? "Upuść zrzut ekranu tutaj..." : "Przeciągnij i upuść zrzut ekranu tutaj"}
+              </p>
+              <span className="text-xs text-neutral-600">lub</span>
+              <label className="flex items-center gap-2 px-4 py-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 hover:border-amber-500/50 cursor-pointer transition-colors">
+                <span className="text-sm text-neutral-300">
+                  {isAnalyzingScreenshot ? "Analizuję..." : "Wybierz plik"}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFileSelect}
+                  className="hidden"
+                  disabled={isAnalyzingScreenshot}
+                />
+              </label>
+            </div>
+          </div>
+
+          {screenshotAnalysis && (
+            <div className="mt-3 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
+              <pre className="text-sm text-amber-200 whitespace-pre-wrap font-sans">{screenshotAnalysis}</pre>
+              <button
+                onClick={() => setScreenshotAnalysis(null)}
+                className="mt-2 text-[10px] text-amber-400/60 hover:text-amber-400"
+              >
+                Zamknij
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* ROADMAP - Polish labels */}
+        <section className="pt-4 border-t border-neutral-800">
+          <button
+            onClick={() => setRoadmapOpen(!roadmapOpen)}
+            className="w-full flex items-center justify-between text-sm font-semibold text-amber-300 mb-3 hover:text-amber-200 transition-colors"
+          >
+            <span className="flex items-center gap-2">
+              <Map className="w-4 h-4" />
+              ROADMAPA ROZWOJU
+            </span>
+            {roadmapOpen ? (
+              <ChevronDown className="w-4 h-4 text-neutral-500" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-neutral-500" />
+            )}
+          </button>
+
+          {roadmapOpen && (
+            <div className="space-y-2">
+              {safeArray(ROADMAP).map((item, index) => (
+                <div key={index} className="rounded-lg bg-neutral-900/50 border border-neutral-800 overflow-hidden">
+                  <button
+                    onClick={() => toggleItem(index)}
+                    className="w-full flex items-center justify-between p-3 hover:bg-neutral-800/50 transition-colors"
+                  >
+                    <div className="flex items-center gap-3">
+                      {expandedItems.has(index) ? (
+                        <ChevronDown className="w-4 h-4 text-neutral-500" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4 text-neutral-500" />
+                      )}
+                      <span className="text-sm font-medium text-neutral-200">{item.nazwa}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          handleSpeakRoadmapItem({ title: item.nazwa, status: item.status }, index)
+                        }}
+                        className="p-1 rounded hover:bg-neutral-700 transition-colors text-neutral-500 hover:text-amber-400"
+                        title="Odtwórz głosowo"
                       >
-                        {RECOMMENDATION_TRANSLATIONS[item.recommendation] || item.recommendation}
+                        {isSpeakingRoadmapItem === index ? (
+                          <VolumeX className="w-3 h-3" />
+                        ) : (
+                          <Volume2 className="w-3 h-3" />
+                        )}
+                      </button>
+                      <span className={`text-xs px-2 py-0.5 rounded ${getStatusBadge(item.status)}`}>
+                        {item.status}
                       </span>
                     </div>
-                    <div className="text-xs text-neutral-500 mb-2">
-                      {item.locations.map((loc, j) => (
-                        <div key={j} className="flex items-center gap-1">
-                          <ArrowRight className="w-3 h-3 text-neutral-600" />
-                          <code className="text-amber-400/70">{loc}</code>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="text-xs text-neutral-400 italic">{item.details}</div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+                  </button>
 
-          {/* RISKS - Use centralized translations */}
-          {report.risks.length > 0 && (
-            <section>
-              <h3 className="text-sm font-semibold text-amber-300 mb-3 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4" />
-                3. RYZYKA
-              </h3>
-              <div className="space-y-2">
-                {report.risks.map((item, i) => (
-                  <div
-                    key={i}
-                    className="flex items-start gap-3 p-3 rounded-lg bg-neutral-900/50 border border-neutral-800"
-                  >
-                    <div
-                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 ${
-                        item.severity === "high"
-                          ? "bg-red-500/20 text-red-400"
-                          : item.severity === "medium"
-                            ? "bg-yellow-500/20 text-yellow-400"
-                            : "bg-neutral-500/20 text-neutral-400"
-                      }`}
-                    >
-                      {SEVERITY_TRANSLATIONS[item.severity] || item.severity.toUpperCase()}
-                    </div>
-                    <div className="flex-1">
-                      <div className="text-xs text-neutral-500 mb-0.5">
-                        {RISK_TYPE_TRANSLATIONS[item.type] || item.type.replace(/_/g, " ")}
+                  {expandedItems.has(index) && (
+                    <div className="px-3 pb-3 pt-1 ml-7 space-y-2 border-t border-neutral-800/50">
+                      <p className="text-xs text-neutral-400">{item.opis}</p>
+                      <div className="flex items-start gap-2">
+                        <span className="text-[10px] text-amber-400/60 font-medium mt-0.5">CEL:</span>
+                        <span className="text-xs text-neutral-300">{item.cel}</span>
                       </div>
-                      <div className="text-sm text-neutral-300">{item.description}</div>
-                    </div>
-                    <button
-                      onClick={() =>
-                        handleSpeakEntry(
-                          `risk-${i}`,
-                          `Ryzyko ${SEVERITY_TRANSLATIONS[item.severity] || item.severity}. ${RISK_TYPE_TRANSLATIONS[item.type] || item.type}. ${item.description}`,
-                        )
-                      }
-                      className="flex-shrink-0 p-1.5 rounded-md hover:bg-neutral-800 transition-colors text-neutral-500 hover:text-amber-400"
-                      title="Odtwórz głosowo"
-                    >
-                      {speakingItemId === `risk-${i}` ? (
-                        <VolumeX className="w-3.5 h-3.5" />
-                      ) : (
-                        <Volume2 className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* NEXT ACTION - Polish labels */}
-          {report.nextAction && (
-            <section className="pt-4 border-t border-neutral-800">
-              <h3 className="text-sm font-semibold text-amber-300 mb-2">4. NASTĘPNY KROK</h3>
-              <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
-                <p className="text-sm text-amber-200">{report.nextAction}</p>
-              </div>
-            </section>
-          )}
-
-          {/* Screenshot Analysis Section */}
-          <section className="pt-4 border-t border-neutral-800">
-            <h3 className="text-sm font-semibold text-amber-300 mb-3 flex items-center gap-2">
-              <ImageIcon className="w-4 h-4" />
-              ANALIZA ZRZUTU EKRANU
-            </h3>
-            <p className="text-xs text-neutral-500 mb-3">
-              Prześlij zrzut ekranu z błędem wizualnym, aby uzyskać sugestie naprawy.
-            </p>
-            <div
-              onDrop={handleDrop}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              className={`
-                border-2 border-dashed rounded-lg p-4 transition-all duration-200
-                ${isDragging ? "border-amber-400 bg-amber-500/10" : "border-neutral-700 hover:border-amber-500/40"}
-              `}
-            >
-              <div className="flex flex-col items-center gap-3 text-center">
-                <ImageIcon className={`w-8 h-8 ${isDragging ? "text-amber-400" : "text-neutral-500"}`} />
-                <p className="text-sm text-neutral-400">
-                  {isDragging ? "Upuść zrzut ekranu tutaj..." : "Przeciągnij i upuść zrzut ekranu tutaj"}
-                </p>
-                <span className="text-xs text-neutral-600">lub</span>
-                <label className="flex items-center gap-2 px-4 py-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 hover:border-amber-500/50 cursor-pointer transition-colors">
-                  <span className="text-sm text-neutral-300">
-                    {isAnalyzingScreenshot ? "Analizuję..." : "Wybierz plik"}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleImageUpload}
-                    className="hidden"
-                    disabled={isAnalyzingScreenshot}
-                  />
-                </label>
-              </div>
-            </div>
-
-            {screenshotFeedback && (
-              <div className="mt-3 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
-                <pre className="text-sm text-amber-200 whitespace-pre-wrap font-sans">{screenshotFeedback}</pre>
-                <button
-                  onClick={() => setScreenshotFeedback(null)}
-                  className="mt-2 text-[10px] text-amber-400/60 hover:text-amber-400"
-                >
-                  Zamknij
-                </button>
-              </div>
-            )}
-          </section>
-
-          {/* ROADMAP - Polish labels */}
-          <section className="pt-4 border-t border-neutral-800">
-            <button
-              onClick={() => setRoadmapOpen(!roadmapOpen)}
-              className="w-full flex items-center justify-between text-sm font-semibold text-amber-300 mb-3 hover:text-amber-200 transition-colors"
-            >
-              <span className="flex items-center gap-2">
-                <Map className="w-4 h-4" />
-                ROADMAPA ROZWOJU
-              </span>
-              {roadmapOpen ? (
-                <ChevronDown className="w-4 h-4 text-neutral-500" />
-              ) : (
-                <ChevronRight className="w-4 h-4 text-neutral-500" />
-              )}
-            </button>
-
-            {roadmapOpen && (
-              <div className="space-y-2">
-                {ROADMAP.map((item, index) => (
-                  <div key={index} className="rounded-lg bg-neutral-900/50 border border-neutral-800 overflow-hidden">
-                    <button
-                      onClick={() => toggleRoadmapItem(index)}
-                      className="w-full flex items-center justify-between p-3 hover:bg-neutral-800/50 transition-colors"
-                    >
-                      <div className="flex items-center gap-3">
-                        {expandedItems.has(index) ? (
-                          <ChevronDown className="w-4 h-4 text-neutral-500" />
-                        ) : (
-                          <ChevronRight className="w-4 h-4 text-neutral-500" />
-                        )}
-                        <span className="text-sm font-medium text-neutral-200">{item.nazwa}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            handleSpeakEntry(
-                              `roadmap-${index}`,
-                              `${item.nazwa}. Status: ${item.status}. ${item.opis}. Cel: ${item.cel}`,
-                            )
-                          }}
-                          className="p-1 rounded hover:bg-neutral-700 transition-colors text-neutral-500 hover:text-amber-400"
-                          title="Odtwórz głosowo"
-                        >
-                          {speakingItemId === `roadmap-${index}` ? (
-                            <VolumeX className="w-3 h-3" />
-                          ) : (
-                            <Volume2 className="w-3 h-3" />
-                          )}
-                        </button>
-                        <span className={`text-xs px-2 py-0.5 rounded ${getStatusBadge(item.status)}`}>
-                          {item.status}
-                        </span>
-                      </div>
-                    </button>
-
-                    {expandedItems.has(index) && (
-                      <div className="px-3 pb-3 pt-1 ml-7 space-y-2 border-t border-neutral-800/50">
-                        <p className="text-xs text-neutral-400">{item.opis}</p>
-                        <div className="flex items-start gap-2">
-                          <span className="text-[10px] text-amber-400/60 font-medium mt-0.5">CEL:</span>
-                          <span className="text-xs text-neutral-300">{item.cel}</span>
-                        </div>
-                        <div className="flex items-start gap-2">
-                          <span className="text-[10px] text-amber-400/60 font-medium mt-0.5">ZALEŻNOŚCI:</span>
-                          <div className="flex flex-wrap gap-1">
-                            {item.zaleznosci.map((dep, j) => (
-                              <code
-                                key={j}
-                                className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-800 text-amber-400/70"
-                              >
-                                {dep}
-                              </code>
-                            ))}
-                          </div>
-                        </div>
-                        {(item.status === "planowane" || item.status === "w trakcie") && (
-                          <button
-                            onClick={() => handleShowSuggestion(item.id)}
-                            className="mt-2 flex items-center gap-1.5 text-[10px] text-amber-400/80 hover:text-amber-300 transition-colors"
-                          >
-                            <Sparkles className="w-3 h-3" />
-                            Zaproponuj rozwinięcie
-                          </button>
-                        )}
-                        {item.summary && <p className="text-xs text-neutral-400 italic mt-2">{item.summary}</p>}
-                        {activeSuggestion?.id === item.id && (
-                          <div className="mt-2 p-2 rounded bg-amber-500/10 border border-amber-500/20">
-                            <p className="text-xs text-amber-200">{activeSuggestion.text}</p>
-                            <button
-                              onClick={() => setActiveSuggestion(null)}
-                              className="mt-1 text-[10px] text-amber-400/60 hover:text-amber-400"
+                      <div className="flex items-start gap-2">
+                        <span className="text-[10px] text-amber-400/60 font-medium mt-0.5">ZALEŻNOŚCI:</span>
+                        <div className="flex flex-wrap gap-1">
+                          {safeArray(item.zaleznosci).map((dep, j) => (
+                            <code
+                              key={j}
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-800 text-amber-400/70"
                             >
-                              Zamknij
-                            </button>
-                          </div>
-                        )}
+                              {dep}
+                            </code>
+                          ))}
+                        </div>
                       </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Custom Idea Input Section */}
-          <section className="pt-4 border-t border-neutral-800">
-            <IdeaInspector
-              customIdea={customIdea}
-              setCustomIdea={setCustomIdea}
-              ideaFeedback={ideaFeedback}
-              setIdeaFeedback={setIdeaFeedback}
-              generatedPrompt={generatedPrompt}
-              setGeneratedPrompt={setGeneratedPrompt}
-              embedded={true}
-            />
-          </section>
-
-          {/* Undo Last Change section */}
-          <section className="pt-4 border-t border-neutral-800">
-            <h3 className="text-sm font-semibold text-red-400 mb-3 flex items-center gap-2">
-              <Undo2 className="w-4 h-4" />
-              COFNIJ ZMIANĘ
-            </h3>
-            <button
-              onClick={handleUndo}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-lg border border-red-500/20 transition-colors"
-            >
-              <Undo2 className="w-4 h-4" />
-              Cofnij ostatni prompt
-            </button>
-            {undoStatus && (
-              <div className="mt-3 p-3 rounded-lg bg-red-500/10 border border-red-500/20">
-                <p className="text-sm text-red-200">{undoStatus}</p>
-              </div>
-            )}
-          </section>
-        </div>
-
-        {/* Footer - Polish text */}
-        <div className="px-6 py-3 border-t border-amber-500/20 bg-neutral-900">
-          <p className="text-[10px] text-neutral-600 text-center">
-            TYLKO DLA DEVELOPERÓW — Niewidoczne dla użytkowników — Nie modyfikuje zachowania terapii
-          </p>
-        </div>
+                      {(item.status === "planowane" || item.status === "w trakcie") && (
+                        <button
+                          onClick={() => handleFeatureClick(index)}
+                          className="mt-2 flex items-center gap-1.5 text-[10px] text-amber-400/80 hover:text-amber-300 transition-colors"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          Zaproponuj rozwinięcie
+                        </button>
+                      )}
+                      {item.summary && <p className="text-xs text-neutral-400 italic mt-2">{item.summary}</p>}
+                      {selectedFeatureIndex === index && improvementSuggestion && (
+                        <div className="mt-2 p-2 rounded bg-amber-500/10 border border-amber-500/20">
+                          <p className="text-xs text-amber-200">{improvementSuggestion}</p>
+                          <button
+                            onClick={() => setSelectedFeatureIndex(null)}
+                            className="mt-1 text-[10px] text-amber-400/60 hover:text-amber-400"
+                          >
+                            Zamknij
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </div>
   )
 }
 
-function formatReportAsText(report: DevReport): string {
-  let text = `RAPORT DEV\n`
-  text += `Komenda: /dev ${report.command}\n`
-  text += `Wygenerowano: ${new Date(report.timestamp).toISOString()}\n\n`
-
-  if (report.status.length > 0) {
-    text += `1. STATUS\n`
-    report.status.forEach((item) => {
-      text += `   [${item.status.toUpperCase()}] ${item.area}\n`
-      text += `   ${item.description}\n\n`
-    })
+function getStatusBadge(status: RoadmapItem["status"]) {
+  switch (status) {
+    case "wdrożone":
+      return "bg-green-500/20 text-green-400"
+    case "w trakcie":
+      return "bg-yellow-500/20 text-yellow-400"
+    case "planowane":
+      return "bg-neutral-500/20 text-neutral-400"
   }
-
-  if (report.duplications.length > 0) {
-    text += `2. DUPLIKACJE\n`
-    report.duplications.forEach((item) => {
-      text += `   ${item.rule} [${item.recommendation}]\n`
-      item.locations.forEach((loc) => {
-        text += `   → ${loc}\n`
-      })
-      text += `   ${item.details}\n\n`
-    })
-  }
-
-  if (report.risks.length > 0) {
-    text += `3. RYZYKA\n`
-    report.risks.forEach((item) => {
-      text += `   [${item.severity.toUpperCase()}] ${item.type}: ${item.description}\n`
-    })
-    text += `\n`
-  }
-
-  if (report.nextAction) {
-    text += `4. NASTĘPNY KROK\n`
-    text += `   ${report.nextAction}\n`
-  }
-
-  return text
 }

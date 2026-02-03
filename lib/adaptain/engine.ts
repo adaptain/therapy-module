@@ -8,6 +8,7 @@ import type {
   TherapeuticFramework,
   InterventionType,
   InterventionRecord,
+  DialogueMemory,
 } from "./types"
 
 const FRAMEWORK_GUIDANCE: Record<TherapeuticFramework, Record<"pl" | "en", string>> = {
@@ -185,6 +186,12 @@ export class AdaptainEngine {
       extractedReport: null,
       session_phase: "opening",
       session_meta: null, // Added session_meta
+      dialogueMemory: {
+        lastAssistantQuestion: null,
+        lastUserTone: null,
+        lastTopic: null,
+        openLoop: null,
+      },
     }
   }
 
@@ -1099,6 +1106,30 @@ ${safetyNote}`
         this.userState.nervous_system = "regulated"
       }
     }
+  }
+
+  // Getters and setters for dialogue memory
+  getDialogueMemory(): DialogueMemory {
+    return (
+      this.sessionState.dialogueMemory || {
+        lastAssistantQuestion: null,
+        lastUserTone: null,
+        lastTopic: null,
+        openLoop: null,
+      }
+    )
+  }
+
+  updateDialogueMemory(updates: Partial<DialogueMemory>): void {
+    if (!this.sessionState.dialogueMemory) {
+      this.sessionState.dialogueMemory = {
+        lastAssistantQuestion: null,
+        lastUserTone: null,
+        lastTopic: null,
+        openLoop: null,
+      }
+    }
+    Object.assign(this.sessionState.dialogueMemory, updates)
   }
 }
 

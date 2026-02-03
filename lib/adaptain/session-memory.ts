@@ -400,14 +400,14 @@ export function getReinforcerQuestion(dominantCategory: InsightCategory, languag
 
 export const BRIDGE_TEMPLATES = {
   pl: [
-    "Słyszę, że pojawia się nowy wątek. Zanim do niego przejdziemy – czy chcesz jeszcze coś powiedzieć o {current}?",
-    "Widzę, że dotykasz czegoś nowego. Możemy przy tym zostać lub wrócić do {current} – co wolisz?",
-    "To, co mówisz, otwiera nowy temat. Chcesz go teraz zgłębić, czy najpierw dokończymy {current}?",
+    "Widzę, że pojawia się coś nowego. Zanim do tego przejdziemy – czy chcesz jeszcze coś powiedzieć o {current}?",
+    "To może łączyć się z wcześniejszym tematem. Możemy przy tym zostać lub wrócić do {current} – co wolisz?",
+    "Zostańmy przy tym jeszcze przez chwilę. Chcesz to teraz zgłębić, czy najpierw dokończymy {current}?",
   ],
   en: [
-    "I hear a new thread emerging. Before we move on – is there anything else you want to say about {current}?",
-    "I see you're touching on something new. We can stay with this or return to {current} – what do you prefer?",
-    "What you're saying opens a new topic. Would you like to explore it now, or finish {current} first?",
+    "I see something new emerging. Before we move on – is there anything else you want to say about {current}?",
+    "This might connect to what we discussed earlier. We can stay with this or return to {current} – what do you prefer?",
+    "Let's stay with this a moment. Would you like to explore it now, or finish {current} first?",
   ],
 }
 
@@ -615,12 +615,12 @@ export function buildTopicBridge(
 
   if (lang === "pl") {
     return {
-      bridgeText: `Słyszę, że pojawia się coś nowego – dotykasz tematu ${newName}. To może być ważne.`,
+      bridgeText: `Widzę, że pojawia się coś nowego – dotykasz tematu ${newName}. To może być ważne.`,
       choiceQuestion: `Chcesz teraz zostać przy ${currentName}, czy przejść do ${newName}?`,
     }
   } else {
     return {
-      bridgeText: `I hear something new emerging – you're touching on ${newName}. This might be important.`,
+      bridgeText: `I see something new emerging – you're touching on ${newName}. This might be important.`,
       choiceQuestion: `Would you like to stay with ${currentName}, or move to ${newName}?`,
     }
   }
@@ -1238,4 +1238,75 @@ export function generateDebugSessionReport(): DebugSessionReport {
     dominantTheme: getDominantThemeFromSession(allInsights),
     topicSwitchEvents: [],
   }
+}
+
+// ============================================================================
+// QUESTION HISTORY TRACKER
+// ============================================================================
+
+export const QuestionHistoryTracker = {
+  history: [] as string[],
+  MAX_HISTORY: 20,
+
+  addQuestion(question: string) {
+    if (!question || question.trim().length === 0) return
+    this.history.push(question.trim().toLowerCase())
+    if (this.history.length > this.MAX_HISTORY) {
+      this.history.shift()
+    }
+  },
+
+  wasAlreadyAsked(question: string, threshold = 0.55): boolean {
+    if (!question) return false
+    const normalized = question.trim().toLowerCase()
+    return this.history.some((q) => {
+      // Simple similarity: check if one contains the other or high overlap
+      if (q === normalized) return true
+      if (q.includes(normalized) || normalized.includes(q)) return true
+      // Word overlap check
+      const qWords = new Set(q.split(/\s+/))
+      const nWords = normalized.split(/\s+/)
+      const overlap = nWords.filter((w) => qWords.has(w)).length
+      const similarity = overlap / Math.max(qWords.size, nWords.length)
+      return similarity >= threshold
+    })
+  },
+
+  reset() {
+    this.history = []
+  },
+
+  getHistory(): string[] {
+    return [...this.history]
+  },
+}
+
+// ============================================================================
+// PERSISTENT CONTINUITY STATE STORAGE
+// ============================================================================
+
+const sessionContinuity: Map<string, boolean> = new Map()
+
+/**
+ * Update continuity state for a session
+ * When true, OS Core maintains relational flow and prevents premature closing
+ */
+export function updateContinuityState(sessionId: string, state: boolean): void {
+  sessionContinuity.set(sessionId, state)
+  console.log(`[CONTINUITY] session=${sessionId} updated=${state}`)
+}
+
+/**
+ * Get continuity state for a session
+ * Returns false by default (normal therapeutic mode)
+ */
+export function getContinuityState(sessionId: string): boolean {
+  return sessionContinuity.get(sessionId) ?? false
+}
+
+/**
+ * Clear continuity state for a session (on reset)
+ */
+export function clearContinuityState(sessionId: string): void {
+  sessionContinuity.delete(sessionId)
 }

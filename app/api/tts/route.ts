@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { paceForTTS, type PacingContext } from "@/lib/adaptain/dialogue-plan"
 
 /**
  * Environment variables for TTS:
@@ -9,7 +10,19 @@ import { NextResponse } from "next/server"
 
 export async function POST(request: Request) {
   try {
-    const { text, language = "pl" } = await request.json()
+    const {
+      text,
+      language = "pl",
+      sessionVector,
+      deepeningHook,
+      bridgeSentence,
+      voiceEnabled = true,
+    } = await request.json()
+
+    if (voiceEnabled === false) {
+      console.log("[TTS_GUARD] skip elevenlabs", { reason: "voice_disabled", textLength: text?.length ?? 0 })
+      return NextResponse.json({ ok: true, skipped: true, audioUrl: null })
+    }
 
     const apiKey = process.env.ELEVENLABS_API_KEY
     const voiceIdPl = process.env.ELEVENLABS_VOICE_ID
@@ -17,11 +30,23 @@ export async function POST(request: Request) {
 
     if (!apiKey || !voiceIdPl) {
       console.warn("ELEVENLABS credentials not configured - TTS disabled")
-      return new NextResponse(null, { status: 204 })
+      return NextResponse.json({ ok: false, skipped: true, audioUrl: null, error: "credentials_missing" })
     }
 
     const voiceId = language === "en" ? voiceIdEn : voiceIdPl
-    console.log("[TTS] Using voice for language:", language, "voiceId:", voiceId)
+
+    const pacingCtx: PacingContext | undefined =
+      sessionVector || deepeningHook || bridgeSentence ? { sessionVector, deepeningHook, bridgeSentence } : undefined
+
+    const pacedText = paceForTTS(text, pacingCtx)
+    const usedPacer = pacedText !== text
+
+    console.log("[TTS_CALL] sending to elevenlabs", {
+      language,
+      voiceId,
+      textLength: pacedText.length,
+      usedPacer,
+    })
 
     const modelId = language === "en" ? "eleven_turbo_v2" : "eleven_multilingual_v2"
 
@@ -32,7 +57,7 @@ export async function POST(request: Request) {
         "xi-api-key": apiKey,
       },
       body: JSON.stringify({
-        text,
+        text: pacedText,
         model_id: modelId,
         voice_settings: {
           stability: 0.75,
@@ -50,10 +75,11 @@ export async function POST(request: Request) {
     return new NextResponse(audioBuffer, {
       headers: {
         "Content-Type": "audio/mpeg",
+        "X-TTS-Skipped": "false",
       },
     })
   } catch (error) {
     console.error("TTS API error:", error)
-    return NextResponse.json({ error: "Failed to generate speech" }, { status: 500 })
+    return NextResponse.json({ ok: false, skipped: false, audioUrl: null, error: "api_error" }, { status: 500 })
   }
 }

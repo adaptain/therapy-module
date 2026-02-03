@@ -1,0 +1,8 @@
+{
+  "psychology": ["self", "decision", "behavioral"],
+  "neuroscience": ["somatic"],
+  "self": ["behavioral", "decision"],
+  "behavioral": ["decision", "self"],
+  "decision": ["behavioral", "psychology"],
+  "somatic": ["neuroscience"]
+}

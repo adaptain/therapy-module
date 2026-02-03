@@ -7,12 +7,86 @@
 import type { Insight, InsightCategory } from "./insight"
 import { detectCausalLinks, type CausalLink } from "./session-memory"
 import { TherapeuticKnowledgeBase, THERAPEUTIC_PATTERNS } from "./therapeutic-knowledge-base"
+import type { ConversationMode, StylePreset, DepthPreset, TonePreset } from "./os-core"
 
 // ============================================================================
 // TYPES
 // ============================================================================
 
 export type NarrativeArc = "beginning" | "rising" | "climax" | "resolution"
+
+// ============================================================================
+// v961: EMOTIONAL PATTERN DETECTION
+// ============================================================================
+
+export type EmotionalPattern = 
+  | "repetition"      // Cykliczne wzorce ("zawsze mnie to spotyka")
+  | "helplessness"    // Bezradność ("nie umiem sobie poradzić")
+  | "self_hatred"     // Autoagresja ("nienawidzę siebie")
+  | "fear"            // Lęk ("boję się", "przeraża mnie")
+  | "resignation"     // Rezygnacja ("to nie ma sensu")
+  | "cycling"         // Oscylacja między stanami
+  | "escalating"      // Eskalacja intensywności
+  | "suppressing"     // Tłumienie emocji
+  | "flooding"        // Zalewanie emocjami
+  | "stable"          // Stabilny stan emocjonalny
+
+export interface EmotionalPatternResult {
+  pattern: EmotionalPattern | null
+  confidence: number
+  markers: string[]
+}
+
+const EMOTIONAL_PATTERN_RULES: Array<{ patterns: RegExp[]; label: EmotionalPattern; weight: number }> = [
+  // Polish patterns
+  { patterns: [/zawsze mnie to spotyka/i, /ciągle to samo/i, /znowu to samo/i, /jak zwykle/i], label: "repetition", weight: 0.8 },
+  { patterns: [/nie umiem sobie z tym poradzić/i, /bezradność/i, /nie wiem co robić/i, /nie mam siły/i], label: "helplessness", weight: 0.9 },
+  { patterns: [/nienawidzę siebie/i, /jestem beznadziejn/i, /jestem do niczego/i, /jestem żałosn/i], label: "self_hatred", weight: 0.95 },
+  { patterns: [/boję się/i, /przeraża mnie/i, /strach mnie/i, /panikuję/i], label: "fear", weight: 0.85 },
+  { patterns: [/to nie ma sensu/i, /wszystko jedno/i, /po co to wszystko/i, /i tak nic się nie zmieni/i], label: "resignation", weight: 0.85 },
+  { patterns: [/raz.*raz/i, /czasem.*czasem/i, /wahania/i], label: "cycling", weight: 0.7 },
+  { patterns: [/coraz gorzej/i, /coraz bardziej/i, /eskaluje/i, /narasta/i], label: "escalating", weight: 0.8 },
+  { patterns: [/nie czuję nic/i, /blokuję/i, /tłumię/i, /nie pozwalam sobie/i], label: "suppressing", weight: 0.75 },
+  { patterns: [/zalewa mnie/i, /nie mogę przestać płakać/i, /eksploduję/i, /wszystko naraz/i], label: "flooding", weight: 0.85 },
+  // English patterns
+  { patterns: [/always happens to me/i, /same thing again/i, /here we go again/i], label: "repetition", weight: 0.8 },
+  { patterns: [/can't cope/i, /helpless/i, /don't know what to do/i, /no strength/i], label: "helplessness", weight: 0.9 },
+  { patterns: [/hate myself/i, /worthless/i, /i'm pathetic/i, /i'm a failure/i], label: "self_hatred", weight: 0.95 },
+  { patterns: [/i'm scared/i, /terrifies me/i, /i'm afraid/i, /panic/i], label: "fear", weight: 0.85 },
+  { patterns: [/no point/i, /doesn't matter/i, /why bother/i, /nothing will change/i], label: "resignation", weight: 0.85 },
+]
+
+/**
+ * v961: Detect emotional patterns in user text
+ * Returns pattern type, confidence, and matched markers
+ */
+export function detectEmotionalPattern(userText: string): EmotionalPatternResult {
+  const text = userText.toLowerCase()
+  const matchedMarkers: string[] = []
+  let bestMatch: { pattern: EmotionalPattern; weight: number } | null = null
+  
+  for (const rule of EMOTIONAL_PATTERN_RULES) {
+    for (const pattern of rule.patterns) {
+      const match = text.match(pattern)
+      if (match) {
+        matchedMarkers.push(match[0])
+        if (!bestMatch || rule.weight > bestMatch.weight) {
+          bestMatch = { pattern: rule.label, weight: rule.weight }
+        }
+      }
+    }
+  }
+  
+  if (bestMatch) {
+    console.log(`[v961] EmotionalPattern detected: ${bestMatch.pattern}, confidence: ${bestMatch.weight}, markers: [${matchedMarkers.join(", ")}]`)
+  }
+  
+  return {
+    pattern: bestMatch?.pattern || null,
+    confidence: bestMatch?.weight || 0,
+    markers: matchedMarkers
+  }
+}
 
 export interface NarrativeThread {
   id: string
@@ -30,6 +104,13 @@ export interface SemanticGroup {
   insights: Insight[]
   dominantCategory: InsightCategory
   averageDepth: number
+}
+
+export interface NarrativeContext {
+  mode?: ConversationMode
+  style?: StylePreset
+  depth?: DepthPreset
+  tone?: TonePreset
 }
 
 // ============================================================================
@@ -231,7 +312,21 @@ function generateThreadSummary(group: SemanticGroup, arc: NarrativeArc, emotions
 /**
  * Generate reflection based on narrative threads
  */
-export function generateNarrativeReflection(threads: NarrativeThread[], language: "pl" | "en" = "pl"): string {
+export function generateNarrativeReflection(
+  threads: NarrativeThread[],
+  language: "pl" | "en" = "pl",
+  context?: NarrativeContext,
+): string {
+  if (context) {
+    applyNarrativeStyleDefaults(context)
+    console.log("[NARRATIVE_ENGINE_v631] Style defaults applied:", {
+      mode: context.mode,
+      style: context.style,
+      depth: context.depth,
+      tone: context.tone,
+    })
+  }
+
   if (threads.length === 0) return ""
 
   // Find thread with highest resolution potential
@@ -264,4 +359,29 @@ export function generateNarrativeReflection(threads: NarrativeThread[], language
   }
 
   return reflection
+}
+
+/**
+ * Apply mode-based style defaults for narrative generation
+ */
+function applyNarrativeStyleDefaults(context: NarrativeContext): void {
+  const mode = context?.mode
+
+  if (mode === "ACTION_PLANNING") {
+    context.style ??= "directive"
+    context.depth ??= "structured"
+    context.tone ??= "goal_oriented"
+  } else if (mode === "GENERAL") {
+    context.style ??= "factual"
+    context.depth ??= "concise"
+    context.tone ??= "informative"
+  } else if (mode === "THERAPEUTIC") {
+    context.style ??= "reflective"
+    context.depth ??= "deep"
+    context.tone ??= "empathic"
+  } else if (mode === "SYSTEM") {
+    context.style ??= "technical"
+    context.depth ??= "diagnostic"
+    context.tone ??= "neutral"
+  }
 }

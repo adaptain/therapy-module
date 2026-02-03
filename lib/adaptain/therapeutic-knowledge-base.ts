@@ -9,6 +9,11 @@
  */
 
 import type { InsightCategory, Insight } from "./insight"
+import {
+  resolveInsightFromKnowledgeGraph,
+  generateResolutionVoiceFromGraph,
+  type KnowledgeGraphResolution,
+} from "@/lib/therapy/TherapeuticKnowledgeGraph"
 
 // ============================================================================
 // TYPY
@@ -75,6 +80,12 @@ export interface SpokenReflection {
   emphasisWords: string[]
   pausePoints: number[] // positions in text where to pause
   paceMultiplier: number // 0.8 = slower, 1.2 = faster
+}
+
+export interface Resolution {
+  text: string
+  source: string
+  patternId?: string
 }
 
 // ============================================================================
@@ -329,6 +340,98 @@ export const THERAPEUTIC_PATTERNS: TherapeuticPattern[] = [
     emotions: ["lęk", "odpowiedzialność", "troska", "wina"],
     beliefs: ["Muszę być idealnym rodzicem", "Wszystko zależy ode mnie"],
   },
+  // v793: Expanded therapeutic markers
+  {
+    id: "voice_suppression",
+    name: "Tłumienie głosu",
+    description_pl: "Wzorzec wycofywania się i milczenia w relacjach, często wynikający z wczesnych doświadczeń odrzucenia lub karania za wyrażanie siebie",
+    description_en: "Pattern of withdrawal and silence in relationships, often stemming from early experiences of rejection or punishment for self-expression",
+    markers: [
+      "milczę",
+      "milczenie",
+      "nie mówię",
+      "boję się mówić",
+      "nie potrafię powiedzieć",
+      "wycofuję się",
+      "unikam rozmów",
+      "nie wyrażam",
+      "trzymam dla siebie",
+      "krzyczał",
+      "krzyczała",
+      "krzyki",
+      "kara",
+      "karanie",
+      "karał",
+      "karała",
+      "wyrażanie zdania",
+      "swoje zdanie",
+      "moja opinia",
+      "mówić głośniej",
+      "powiedzieć wprost",
+    ],
+    categories: ["emotional", "cognitive"],
+    bodyAreas: ["gardło", "klatka piersiowa", "szczęka"],
+    emotions: ["strach", "wstyd", "bezsilność", "rezygnacja"],
+    beliefs: ["Lepiej milczeć niż ryzykować odrzucenie", "Moje zdanie nie ma znaczenia"],
+  },
+  {
+    id: "identity_confusion",
+    name: "Zagubienie tożsamości",
+    description_pl: "Poczucie odcięcia od siebie, brak jasności kim się jest i co się naprawdę czuje",
+    description_en: "Sense of disconnection from self, lack of clarity about who one is and what one truly feels",
+    markers: [
+      "nie wiem kim jestem",
+      "kim naprawdę jestem",
+      "odklejony od siebie",
+      "odklejona od siebie",
+      "nie czuję się sobą",
+      "odcięty od siebie",
+      "odcięta od siebie",
+      "straciłem siebie",
+      "straciłam siebie",
+      "nie poznaję siebie",
+      "wszystko wydaje się odklejone",
+      "robię wydaje się",
+      "odcięty",
+      "odłączony",
+      "nie jestem sobą",
+    ],
+    categories: ["cognitive", "emotional"],
+    bodyAreas: ["głowa", "całe ciało"],
+    emotions: ["pustka", "dezorientacja", "lęk", "smutek"],
+    beliefs: ["Nie wiem kim jestem", "Straciłem kontakt ze sobą"],
+  },
+  {
+    id: "parental_trauma",
+    name: "Trauma rodzicielska",
+    description_pl: "Wpływ trudnych doświadczeń z rodzicami na obecne funkcjonowanie i relacje",
+    description_en: "Impact of difficult parental experiences on current functioning and relationships",
+    markers: [
+      "mój ojciec",
+      "moja matka",
+      "moi rodzice",
+      "jako dziecko",
+      "w dzieciństwie",
+      "gdy byłem mały",
+      "gdy byłam mała",
+      "od tamtej pory",
+      "od tego czasu",
+      "krzyczał",
+      "krzyczała",
+      "bił",
+      "biła",
+      "karał",
+      "karała",
+      "opuszczał",
+      "zostawiał",
+      "nieobecny",
+      "nieobecna",
+    ],
+    categories: ["emotional", "developmental"],
+    bodyAreas: ["klatka piersiowa", "brzuch", "ramiona"],
+    emotions: ["strach", "smutek", "złość", "opuszczenie"],
+    beliefs: ["Nie jestem wystarczająco dobry", "Muszę zasłużyć na miłość"],
+  },
 ]
 
 // ============================================================================
@@ -508,11 +611,12 @@ export const THERAPEUTIC_RULES: TherapeuticRule[] = [
 // SZABLONY REFLEKSJI
 // ============================================================================
 
+// v926: Lowered thresholds for more frequent activation
 export const REFLECTION_TEMPLATES: ReflectionTemplate[] = [
   {
     id: "deep_integration",
     requiredCategories: ["cognitive", "emotional", "somatic"],
-    minConfidence: 0.7,
+    minConfidence: 0.5, // v926: lowered from 0.7
     templates_pl: [
       "Widzę, że łączysz w sobie trzy wymiary doświadczenia – myśli, emocje i odczucia z ciała. To głęboka integracja, która pozwala Ci pełniej rozumieć siebie.",
       "Dostrzegasz, jak Twoje przekonania budzą emocje, a te manifestują się w ciele. Ta świadomość to fundament prawdziwej zmiany.",
@@ -527,7 +631,7 @@ export const REFLECTION_TEMPLATES: ReflectionTemplate[] = [
   {
     id: "cognitive_emotional",
     requiredCategories: ["cognitive", "emotional"],
-    minConfidence: 0.6,
+    minConfidence: 0.4, // v926: lowered from 0.6
     templates_pl: [
       "Widzisz połączenie między tym, co myślisz, a tym, co czujesz. To ważne odkrycie – bo zmiana perspektywy może zmienić także emocje.",
       "Dostrzegasz, jak Twoje przekonania wpływają na uczucia. Ta świadomość otwiera drzwi do nowych możliwości.",
@@ -542,7 +646,7 @@ export const REFLECTION_TEMPLATES: ReflectionTemplate[] = [
   {
     id: "emotional_somatic",
     requiredCategories: ["emotional", "somatic"],
-    minConfidence: 0.6,
+    minConfidence: 0.4, // v926: lowered from 0.6
     templates_pl: [
       "Twoje ciało i emocje są w dialogu. Wsłuchując się w ten wewnętrzny język, odkrywasz prawdę o sobie.",
       "Zauważasz, jak uczucia manifestują się w ciele. Ta świadomość to klucz do głębszego zrozumienia siebie.",
@@ -562,8 +666,18 @@ export const REFLECTION_TEMPLATES: ReflectionTemplate[] = [
 
 export const THERAPIST_VOICE_STYLES = {
   validating: {
-    pl: ["To, co mówisz, jest ważne.", "Słyszę Cię.", "To ma znaczenie."],
-    en: ["What you're saying is important.", "I hear you.", "This matters."],
+    pl: [
+      "To ma znaczenie.",
+      "To, co mówisz, może być punktem wyjścia.",
+      "To ważny temat.",
+      "To, co mówisz, jest ważne.",
+    ],
+    en: [
+      "This matters.",
+      "What you're saying could be a starting point.",
+      "This is an important topic.",
+      "What you're saying is important.",
+    ],
   },
   curious: {
     pl: ["Ciekawi mnie, co jeszcze za tym stoi...", "Zastanawiam się...", "Co jeszcze się z tym łączy?"],
@@ -576,6 +690,35 @@ export const THERAPIST_VOICE_STYLES = {
   affirming: {
     pl: ["To ważne odkrycie.", "Widzę Twój postęp.", "To odważny krok."],
     en: ["This is an important discovery.", "I see your progress.", "This is a courageous step."],
+  },
+  // v903: Extended voice styles
+  confronting: {
+    pl: [
+      "Zauważam pewną sprzeczność w tym, co mówisz...",
+      "Czy widzisz, że to co mówisz teraz, różni się od tego co mówiłeś wcześniej?",
+      "Pozwól, że zwrócę uwagę na coś ważnego...",
+      "Chciałbym, żebyś spojrzał na to z innej strony.",
+    ],
+    en: [
+      "I notice a contradiction in what you're saying...",
+      "Do you see that what you're saying now differs from what you said earlier?",
+      "Let me point out something important...",
+      "I'd like you to look at this from a different angle.",
+    ],
+  },
+  reframing: {
+    pl: [
+      "A gdyby spojrzeć na to inaczej...",
+      "Co jeśli to nie jest problem, ale okazja?",
+      "Zastanów się, czy to naprawdę jest słabość, czy może siła w innej formie?",
+      "A jeśli to, co uważasz za porażkę, jest częścią procesu?",
+    ],
+    en: [
+      "What if we look at this differently...",
+      "What if this isn't a problem, but an opportunity?",
+      "Consider whether this is really a weakness, or perhaps strength in another form?",
+      "What if what you see as failure is part of the process?",
+    ],
   },
 }
 
@@ -706,6 +849,23 @@ export const TherapeuticKnowledgeBase = {
       if (lowerText.includes(map.bodyArea) || lowerText.includes(map.symptom)) {
         bodyLinks.push(map.bodyArea)
         emotions.push(...map.typicalEmotions)
+      }
+    }
+
+    // v794: Contextual emotion detection from phrases
+    const EMOTION_CONTEXT_PHRASES: Record<string, string[]> = {
+      strach: ["boję się", "strach", "lęk", "obawa", "przerażenie", "krzyczał", "krzyczała", "krzyki", "bił", "biła"],
+      smutek: ["smutno", "smutek", "przygnębienie", "pustka", "samotność", "odklejony", "odklejona", "straciłem", "straciłam"],
+      wstyd: ["wstyd", "wstydzę się", "zawstydzenie", "upokorzenie", "głupi", "beznadziejny"],
+      złość: ["złość", "wściekłość", "irytacja", "frustracja", "denerwuje mnie", "wkurza mnie"],
+      bezsilność: ["nie wiem", "nie potrafię", "bezradność", "nie umiem", "milczę", "nie mogę", "nie daję rady"],
+      lęk: ["niepokój", "niespokojny", "niespokojna", "martwię się", "obawiam się"],
+      opuszczenie: ["zostawił", "zostawiła", "porzucony", "porzucona", "nieobecny", "nieobecna", "od tamtej pory"],
+    }
+
+    for (const [emotion, phrases] of Object.entries(EMOTION_CONTEXT_PHRASES)) {
+      if (phrases.some((phrase) => lowerText.includes(phrase))) {
+        emotions.push(emotion)
       }
     }
 
@@ -1091,3 +1251,129 @@ export function addProsodyHints(text: string, language: "pl" | "en"): SpokenRefl
     paceMultiplier: 0.95, // slightly slower for therapeutic context
   }
 }
+
+// ============================================================================
+// ============================================================================
+
+/**
+ * Extended therapeutic patterns for resolution matching
+ */
+const RESOLUTION_PATTERNS: {
+  category: string
+  keywords: string[]
+  resolution: string
+  source: string
+}[] = [
+  {
+    category: "self-image",
+    keywords: ["niewystarczający", "gorszy", "nie jestem dość dobry", "nie zasługuję", "jestem beznadziejny"],
+    resolution: `Kiedy czujesz się niewystarczający, warto zapytać: skąd ten głos pochodzi? Czy to Twoje własne myśli, czy echo kogoś innego? Dopiero rozróżniając to, możesz zacząć odzyskiwać siebie.`,
+    source: "TherapeuticKnowledgeBase.v1",
+  },
+  {
+    category: "fear",
+    keywords: ["lęk", "strach", "boję się", "przeraża mnie", "niepokój", "panika"],
+    resolution: `Lęk nie zawsze oznacza, że coś jest niebezpieczne. Czasem to tylko Twoje ciało przypomina Ci o dawnym doświadczeniu. Czy możesz dziś nazwać, co naprawdę chcesz ochronić?`,
+    source: "TherapeuticKnowledgeBase.v1",
+  },
+  {
+    category: "family-pattern",
+    keywords: ["ojciec", "matka", "rodzina", "zawsze tak było", "kłótnie w domu", "rodzice", "dzieciństwo"],
+    resolution: `Powtarzające się wzorce rodzinne często wydają się nieuniknione. Ale wystarczy jedno Twoje "nie chcę już tego" — by zacząć nowy cykl. Co możesz dziś przerwać jako pierwszy?`,
+    source: "TherapeuticKnowledgeBase.v1",
+  },
+  {
+    category: "control",
+    keywords: ["kontrola", "muszę", "powinienem", "nie mogę odpuścić", "wszystko zależy ode mnie"],
+    resolution: `Potrzeba kontroli często chroni nas przed lękiem. Co by się stało, gdybyś przez chwilę pozwolił rzeczom potoczyć się same? Czy potrafisz zaufać, że poradzisz sobie, nawet jeśli stracisz kontrolę?`,
+    source: "TherapeuticKnowledgeBase.v1",
+  },
+  {
+    category: "emotional",
+    keywords: ["smutek", "żal", "płacz", "tęsknota", "pustka", "samotność"],
+    resolution: `Emocje, które teraz czujesz, są sygnałem. Co Twoje ciało próbuje Ci powiedzieć? Pozwól sobie na chwilę przestać walczyć z tym, co czujesz, i po prostu to zauważyć.`,
+    source: "TherapeuticKnowledgeBase.v1",
+  },
+  {
+    category: "cognitive",
+    keywords: ["myślę", "rozumiem", "zdaję sobie sprawę", "widzę teraz", "uświadadam sobie"],
+    resolution: `To, co właśnie rozpoznajesz, to początek zmiany. Wiedza sama nie zmienia zachowań, ale otwiera drzwi. Jaki pierwszy, mały krok mógłbyś zrobić, by wprowadzić tę wiedzę w życie?`,
+    source: "TherapeuticKnowledgeBase.v1",
+  },
+  {
+    category: "somatic",
+    keywords: ["w brzuchu", "w klatce", "napięcie", "ścisk", "ciężar", "ciało", "czuję w"],
+    resolution: `Twoje ciało pamięta więcej, niż umysł chce przyznać. Ten sygnał somatyczny to zaproszenie do głębszego spojrzenia. Co Twoje ciało próbuje Ci teraz powiedzieć?`,
+    source: "TherapeuticKnowledgeBase.v1",
+  },
+]
+
+/**
+ * Resolve insight using knowledge base patterns
+ * Matches insight content against therapeutic patterns and returns appropriate resolution
+ * Now enhanced with TherapeuticKnowledgeGraph for scientific grounding
+ */
+export function resolveInsightUsingKnowledge(insight: Insight): Resolution | null {
+  // Use coreInsight, quote, or userText as content source
+  const content = (insight.coreInsight || insight.quote || insight.userText || "").toLowerCase()
+  const category = insight.category
+
+  if (insight.depth && insight.depth >= 3) {
+    const graphCategory =
+      category === "somatic"
+        ? "somatic"
+        : category === "emotional"
+          ? "emotional"
+          : category === "cognitive"
+            ? "cognitive"
+            : undefined
+
+    const graphResolution = resolveInsightFromKnowledgeGraph(content, graphCategory)
+    if (graphResolution) {
+      // Build a rich resolution from knowledge graph
+      const text = [
+        graphResolution.mechanismExplanation,
+        graphResolution.supportingStatement,
+        `Jeden z kroków: ${graphResolution.suggestedStrategy}.`,
+      ].join(" ")
+
+      return {
+        text,
+        source: `TherapeuticKnowledgeGraph.${graphResolution.nodeId}`,
+        patternId: graphResolution.nodeId,
+      }
+    }
+  }
+
+  // Fallback to existing pattern matching
+  // First try to match by explicit category
+  for (const pattern of RESOLUTION_PATTERNS) {
+    if (pattern.category === category) {
+      const match = pattern.keywords.some((k) => content.includes(k))
+      if (match) {
+        return {
+          text: pattern.resolution,
+          source: pattern.source,
+          patternId: pattern.category,
+        }
+      }
+    }
+  }
+
+  // Fallback: try matching any pattern by keywords regardless of category
+  for (const pattern of RESOLUTION_PATTERNS) {
+    const match = pattern.keywords.some((k) => content.includes(k))
+    if (match) {
+      return {
+        text: pattern.resolution,
+        source: pattern.source,
+        patternId: pattern.category,
+      }
+    }
+  }
+
+  return null
+}
+
+export { resolveInsightFromKnowledgeGraph, generateResolutionVoiceFromGraph }
+export type { KnowledgeGraphResolution }

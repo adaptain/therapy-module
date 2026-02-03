@@ -22,7 +22,6 @@ export function PresenceOrb({
   const [audioAmplitude, setAudioAmplitude] = useState(0)
   const animationRef = useRef<number>(0)
 
-  // Simulate audio amplitude during speaking
   useEffect(() => {
     if (voiceState === "speaking") {
       const animate = () => {
@@ -36,7 +35,6 @@ export function PresenceOrb({
     }
   }, [voiceState])
 
-  // Determine visual state
   const visualState = useMemo(() => {
     if (voiceState === "listening") return "listening"
     if (voiceState === "thinking") return "thinking"
@@ -47,67 +45,67 @@ export function PresenceOrb({
 
   const mobileReduction = isMobile ? 0.6 : 1
 
-  // State-specific configurations
   const stateConfig = useMemo(() => {
     switch (visualState) {
       case "idle":
         return {
-          coreColor: "from-blue-600/80 via-blue-500/60 to-indigo-600/40",
-          haloColor: "rgba(59, 130, 246, 0.15)",
-          glowIntensity: "shadow-[0_0_60px_rgba(59,130,246,0.3)]",
-          breathingSpeed: "6s",
-          particleDensity: Math.round(8 * mobileReduction),
-          showBreathingRings: true,
-        }
-      case "listening":
-        return {
-          coreColor: "from-cyan-500/80 via-blue-400/60 to-teal-500/40",
-          haloColor: "rgba(34, 211, 238, 0.2)",
-          glowIntensity: "shadow-[0_0_80px_rgba(34,211,238,0.4)]",
-          breathingSpeed: "4s",
-          particleDensity: Math.round(12 * mobileReduction),
-          showBreathingRings: false,
-        }
-      case "thinking":
-        return {
-          coreColor: "from-violet-600/90 via-purple-500/70 to-indigo-600/50",
-          haloColor: "rgba(139, 92, 246, 0.25)",
-          glowIntensity: "shadow-[0_0_100px_rgba(139,92,246,0.5)]",
-          breathingSpeed: "3s",
-          particleDensity: Math.round(20 * mobileReduction),
-          showBreathingRings: false,
-        }
-      case "speaking":
-        return {
-          coreColor: "from-blue-500/80 via-teal-400/60 to-cyan-500/40",
-          haloColor: "rgba(20, 184, 166, 0.2)",
-          glowIntensity: "shadow-[0_0_90px_rgba(20,184,166,0.4)]",
-          breathingSpeed: "2s",
-          particleDensity: Math.round(15 * mobileReduction),
-          showBreathingRings: false,
-        }
-      case "empathetic":
-        return {
-          coreColor: "from-purple-500/70 via-violet-400/50 to-indigo-500/30",
-          haloColor: "rgba(168, 85, 247, 0.15)",
-          glowIntensity: "shadow-[0_0_70px_rgba(168,85,247,0.3)]",
+          coreColor: "from-indigo-500/70 via-violet-500/50 to-purple-600/30",
+          haloColor: "oklch(0.55 0.16 280 / 0.12)",
+          glowIntensity: "shadow-[0_0_50px_oklch(0.55_0.16_280/0.25)]",
           breathingSpeed: "7s",
           particleDensity: Math.round(6 * mobileReduction),
           showBreathingRings: true,
         }
+      case "listening":
+        return {
+          coreColor: "from-cyan-400/70 via-teal-400/50 to-blue-500/30",
+          haloColor: "oklch(0.6 0.18 195 / 0.15)",
+          glowIntensity: "shadow-[0_0_60px_oklch(0.6_0.18_195/0.35)]",
+          breathingSpeed: "4s",
+          particleDensity: Math.round(10 * mobileReduction),
+          showBreathingRings: false,
+        }
+      case "thinking":
+        return {
+          coreColor: "from-violet-500/80 via-purple-400/60 to-indigo-500/40",
+          haloColor: "oklch(0.55 0.2 280 / 0.2)",
+          glowIntensity: "shadow-[0_0_80px_oklch(0.55_0.2_280/0.45)]",
+          breathingSpeed: "3s",
+          particleDensity: Math.round(16 * mobileReduction),
+          showBreathingRings: false,
+        }
+      case "speaking":
+        return {
+          coreColor: "from-teal-400/70 via-cyan-400/50 to-blue-400/30",
+          haloColor: "oklch(0.6 0.16 180 / 0.15)",
+          glowIntensity: "shadow-[0_0_70px_oklch(0.6_0.16_180/0.35)]",
+          breathingSpeed: "2s",
+          particleDensity: Math.round(12 * mobileReduction),
+          showBreathingRings: false,
+        }
+      case "empathetic":
+        return {
+          coreColor: "from-purple-400/60 via-violet-400/40 to-indigo-400/25",
+          haloColor: "oklch(0.6 0.15 300 / 0.12)",
+          glowIntensity: "shadow-[0_0_55px_oklch(0.6_0.15_300/0.28)]",
+          breathingSpeed: "8s",
+          particleDensity: Math.round(5 * mobileReduction),
+          showBreathingRings: true,
+        }
       default:
         return {
-          coreColor: "from-blue-600/80 via-blue-500/60 to-indigo-600/40",
-          haloColor: "rgba(59, 130, 246, 0.15)",
-          glowIntensity: "shadow-[0_0_60px_rgba(59,130,246,0.3)]",
-          breathingSpeed: "6s",
-          particleDensity: Math.round(8 * mobileReduction),
+          coreColor: "from-indigo-500/70 via-violet-500/50 to-purple-600/30",
+          haloColor: "oklch(0.55 0.16 280 / 0.12)",
+          glowIntensity: "shadow-[0_0_50px_oklch(0.55_0.16_280/0.25)]",
+          breathingSpeed: "7s",
+          particleDensity: Math.round(6 * mobileReduction),
           showBreathingRings: true,
         }
     }
   }, [visualState, mobileReduction])
 
-  // Generate particles
+  // ... existing code for particles generation ...
+
   const particles = useMemo(() => {
     return Array.from({ length: stateConfig.particleDensity }, (_, i) => ({
       id: i,
@@ -126,10 +124,9 @@ export function PresenceOrb({
 
   return (
     <div className={`relative flex items-center justify-center ${orbSize}`}>
-      {/* Outermost ambient field - reduced intensity on mobile */}
       <div
         className={`absolute inset-0 rounded-full blur-3xl transition-all duration-1000 ${
-          isActive ? (isMobile ? "opacity-45" : "opacity-60") : isMobile ? "opacity-20" : "opacity-30"
+          isActive ? (isMobile ? "opacity-40" : "opacity-55") : isMobile ? "opacity-18" : "opacity-25"
         }`}
         style={{
           background: `radial-gradient(circle, ${stateConfig.haloColor} 0%, transparent 70%)`,
@@ -144,16 +141,15 @@ export function PresenceOrb({
           height: `${haloRingSize + audioAmplitude * (isMobile ? 25 : 40)}px`,
           borderColor: stateConfig.haloColor,
           borderWidth: voiceState === "listening" ? "2px" : `${1 + audioAmplitude * 3}px`,
-          opacity: voiceState === "speaking" ? 0.6 + audioAmplitude * 0.4 : voiceState === "listening" ? 0.5 : 0.2,
-          boxShadow: `0 0 ${20 + audioAmplitude * (isMobile ? 20 : 30)}px ${stateConfig.haloColor}`,
+          opacity: voiceState === "speaking" ? 0.5 + audioAmplitude * 0.35 : voiceState === "listening" ? 0.45 : 0.18,
+          boxShadow: `0 0 ${15 + audioAmplitude * (isMobile ? 18 : 28)}px ${stateConfig.haloColor}`,
         }}
       />
 
-      {/* Breathing rings (only in calm/empathetic states) */}
       {stateConfig.showBreathingRings && (
         <>
           <div
-            className="absolute rounded-full border border-blue-400/20"
+            className="absolute rounded-full border border-indigo-400/15"
             style={{
               width: `${ringBaseSizes[0]}px`,
               height: `${ringBaseSizes[0]}px`,
@@ -161,7 +157,7 @@ export function PresenceOrb({
             }}
           />
           <div
-            className="absolute rounded-full border border-indigo-400/15"
+            className="absolute rounded-full border border-violet-400/12"
             style={{
               width: `${ringBaseSizes[1]}px`,
               height: `${ringBaseSizes[1]}px`,
@@ -169,7 +165,7 @@ export function PresenceOrb({
             }}
           />
           <div
-            className="absolute rounded-full border border-violet-400/10"
+            className="absolute rounded-full border border-purple-400/8"
             style={{
               width: `${ringBaseSizes[2]}px`,
               height: `${ringBaseSizes[2]}px`,
@@ -179,11 +175,11 @@ export function PresenceOrb({
         </>
       )}
 
-      {/* Thinking - rotational inner layers - scaled for mobile */}
+      {/* Thinking - rotational inner layers */}
       {visualState === "thinking" && (
         <>
           <div
-            className="absolute rounded-full border border-violet-500/30"
+            className="absolute rounded-full border border-violet-400/25"
             style={{
               width: isMobile ? "90px" : "144px",
               height: isMobile ? "90px" : "144px",
@@ -191,7 +187,7 @@ export function PresenceOrb({
             }}
           />
           <div
-            className="absolute rounded-full border border-purple-400/40"
+            className="absolute rounded-full border border-purple-300/35"
             style={{
               width: isMobile ? "70px" : "112px",
               height: isMobile ? "70px" : "112px",
@@ -199,7 +195,7 @@ export function PresenceOrb({
             }}
           />
           <div
-            className="absolute rounded-full border border-indigo-400/50"
+            className="absolute rounded-full border border-indigo-300/45"
             style={{
               width: isMobile ? "50px" : "80px",
               height: isMobile ? "50px" : "80px",
@@ -224,12 +220,12 @@ export function PresenceOrb({
               marginTop: `-${particle.size / 2}px`,
               background:
                 visualState === "thinking"
-                  ? "rgba(139, 92, 246, 0.8)"
+                  ? "oklch(0.65 0.18 280 / 0.75)"
                   : visualState === "speaking"
-                    ? "rgba(20, 184, 166, 0.7)"
+                    ? "oklch(0.65 0.16 180 / 0.7)"
                     : visualState === "listening"
-                      ? "rgba(34, 211, 238, 0.7)"
-                      : "rgba(99, 102, 241, 0.6)",
+                      ? "oklch(0.65 0.18 195 / 0.7)"
+                      : "oklch(0.6 0.15 280 / 0.55)",
               boxShadow: `0 0 ${particle.size * 2}px currentColor`,
               animation: `particle-orbit ${particle.duration}s linear infinite`,
               animationDelay: `${particle.delay}s`,
@@ -243,7 +239,7 @@ export function PresenceOrb({
       {visualState === "speaking" && (
         <>
           <div
-            className="absolute rounded-full bg-teal-400/10"
+            className="absolute rounded-full bg-teal-400/8"
             style={{
               width: `${(isMobile ? 70 : 100) + audioAmplitude * (isMobile ? 40 : 60)}px`,
               height: `${(isMobile ? 70 : 100) + audioAmplitude * (isMobile ? 40 : 60)}px`,
@@ -251,7 +247,7 @@ export function PresenceOrb({
             }}
           />
           <div
-            className="absolute rounded-full bg-cyan-400/10"
+            className="absolute rounded-full bg-cyan-400/8"
             style={{
               width: `${(isMobile ? 55 : 80) + audioAmplitude * (isMobile ? 25 : 40)}px`,
               height: `${(isMobile ? 55 : 80) + audioAmplitude * (isMobile ? 25 : 40)}px`,
@@ -261,7 +257,6 @@ export function PresenceOrb({
         </>
       )}
 
-      {/* Core light - emotional center */}
       <div
         className={`relative rounded-full transition-all duration-700 ${stateConfig.glowIntensity}`}
         style={{
@@ -271,44 +266,43 @@ export function PresenceOrb({
           animation: `core-breathe ${stateConfig.breathingSpeed} ease-in-out infinite`,
         }}
       >
-        {/* Inner gradient core */}
         <div
           className={`absolute inset-0 rounded-full bg-gradient-radial ${stateConfig.coreColor}`}
           style={{
             background: `radial-gradient(circle at 30% 30%, 
               ${
                 visualState === "thinking"
-                  ? "rgba(139, 92, 246, 0.9)"
+                  ? "oklch(0.6 0.18 280 / 0.85)"
                   : visualState === "speaking"
-                    ? "rgba(20, 184, 166, 0.9)"
+                    ? "oklch(0.65 0.16 180 / 0.85)"
                     : visualState === "listening"
-                      ? "rgba(34, 211, 238, 0.9)"
+                      ? "oklch(0.65 0.18 195 / 0.85)"
                       : visualState === "empathetic"
-                        ? "rgba(168, 85, 247, 0.8)"
-                        : "rgba(59, 130, 246, 0.8)"
+                        ? "oklch(0.6 0.15 300 / 0.75)"
+                        : "oklch(0.55 0.16 280 / 0.75)"
               } 0%,
               ${
                 visualState === "thinking"
-                  ? "rgba(99, 102, 241, 0.6)"
+                  ? "oklch(0.5 0.15 270 / 0.55)"
                   : visualState === "speaking"
-                    ? "rgba(59, 130, 246, 0.6)"
+                    ? "oklch(0.55 0.14 200 / 0.55)"
                     : visualState === "listening"
-                      ? "rgba(59, 130, 246, 0.6)"
+                      ? "oklch(0.55 0.15 210 / 0.55)"
                       : visualState === "empathetic"
-                        ? "rgba(139, 92, 246, 0.5)"
-                        : "rgba(79, 70, 229, 0.5)"
+                        ? "oklch(0.5 0.14 290 / 0.45)"
+                        : "oklch(0.5 0.14 275 / 0.45)"
               } 50%,
-              ${visualState === "empathetic" ? "rgba(99, 102, 241, 0.3)" : "rgba(67, 56, 202, 0.3)"} 100%)`,
+              ${visualState === "empathetic" ? "oklch(0.45 0.12 280 / 0.25)" : "oklch(0.42 0.12 270 / 0.25)"} 100%)`,
           }}
         />
 
-        {/* Core highlight */}
-        <div className="absolute top-2 left-3 w-6 h-4 rounded-full bg-white/30 blur-sm" />
+        {/* Core highlight - more subtle */}
+        <div className="absolute top-2 left-3 w-5 h-3.5 rounded-full bg-white/25 blur-sm" />
 
         {/* Listening - audio reactive inner ring */}
         {visualState === "listening" && (
           <div
-            className="absolute inset-2 rounded-full border-2 border-cyan-300/50"
+            className="absolute inset-2 rounded-full border-2 border-cyan-300/40"
             style={{
               animation: "listening-pulse 2s ease-in-out infinite",
             }}
@@ -320,7 +314,7 @@ export function PresenceOrb({
       <div
         className="absolute inset-0 rounded-full pointer-events-none"
         style={{
-          background: "radial-gradient(circle, transparent 40%, rgba(0,0,0,0.1) 100%)",
+          background: "radial-gradient(circle, transparent 40%, oklch(0 0 0 / 0.08) 100%)",
         }}
       />
 
@@ -329,11 +323,11 @@ export function PresenceOrb({
         @keyframes breathe-ring {
           0%, 100% {
             transform: scale(1);
-            opacity: 0.3;
+            opacity: 0.25;
           }
           50% {
-            transform: scale(1.08);
-            opacity: 0.15;
+            transform: scale(1.06);
+            opacity: 0.12;
           }
         }
 
@@ -342,26 +336,26 @@ export function PresenceOrb({
             transform: scale(1);
           }
           50% {
-            transform: scale(1.05);
+            transform: scale(1.04);
           }
         }
 
         @keyframes particle-orbit {
           0% {
-            opacity: 0.3;
+            opacity: 0.25;
           }
           50% {
-            opacity: 0.8;
+            opacity: 0.7;
           }
           100% {
-            opacity: 0.3;
+            opacity: 0.25;
           }
         }
 
         @keyframes pulse-wave {
           0% {
             transform: scale(1);
-            opacity: 0.4;
+            opacity: 0.35;
           }
           100% {
             transform: scale(2);
@@ -372,11 +366,11 @@ export function PresenceOrb({
         @keyframes listening-pulse {
           0%, 100% {
             transform: scale(1);
-            opacity: 0.5;
+            opacity: 0.4;
           }
           50% {
-            transform: scale(1.1);
-            opacity: 0.3;
+            transform: scale(1.08);
+            opacity: 0.25;
           }
         }
 

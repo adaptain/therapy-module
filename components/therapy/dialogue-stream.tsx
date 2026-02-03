@@ -2,8 +2,8 @@
 
 import { useRef, useEffect } from "react"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Loader2 } from "lucide-react"
-import type { Message } from "./therapy-screen"
+import { Loader2, Volume2 } from "lucide-react"
+import type { Message, VoiceMode } from "./therapy-screen"
 import type { Insight } from "@/lib/adaptain/insight"
 import { InsightsPanel } from "./insights-panel"
 
@@ -43,6 +43,8 @@ interface DialogueStreamProps {
   insights?: Insight[]
   breakthroughs?: Insight[] // Legacy support
   language?: "pl" | "en"
+  voiceMode?: VoiceMode
+  onPlayMessage?: (text: string) => void
 }
 
 export function DialogueStream({
@@ -52,6 +54,8 @@ export function DialogueStream({
   insights,
   breakthroughs,
   language = "pl",
+  voiceMode = "auto",
+  onPlayMessage,
 }: DialogueStreamProps) {
   const insightData = insights ?? breakthroughs ?? []
 
@@ -64,7 +68,7 @@ export function DialogueStream({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <ScrollArea className="flex-1 h-0 min-h-0 px-4 md:px-6" ref={scrollRef}>
+      <ScrollArea className="flex-1 min-h-0 px-4 md:px-6" ref={scrollRef}>
         {insightData.length > 0 && (
           <div className="pt-4">
             <InsightsPanel insights={insightData} language={language} />
@@ -73,14 +77,14 @@ export function DialogueStream({
 
         {messages.length === 0 ? (
           <div className="flex h-full items-center justify-center py-16">
-            <div className="bg-neutral-800/50 dark:bg-neutral-800/50 light:bg-white/70 backdrop-blur-md rounded-2xl px-6 py-4 shadow-lg">
-              <p className="text-center text-sm text-white/60 dark:text-white/60 light:text-neutral-600 max-w-[200px] leading-relaxed">
+            <div className="glass-card-elevated rounded-2xl px-6 py-4">
+              <p className="text-center text-sm text-foreground/50 max-w-[200px] leading-relaxed">
                 Tap the microphone to begin your session
               </p>
             </div>
           </div>
         ) : (
-          <div className="space-y-4 pb-6 pt-4">
+          <div className="space-y-5 pb-6 pt-4">
             {messages.map((message, index) => {
               const displayContent =
                 message.role === "assistant" ? stripAdaptainJson(message.content) : message.content || ""
@@ -89,51 +93,53 @@ export function DialogueStream({
                 return null
               }
 
+              const showPlayButton =
+                voiceMode === "on_demand" && message.role === "assistant" && displayContent && onPlayMessage
+
               return (
-                <div key={message.id}>
+                <div key={message.id || index}>
                   <div
                     className={`flex ${message.role === "user" ? "justify-end" : "justify-start"} animate-in fade-in slide-in-from-bottom-2 duration-300`}
                     style={{ animationDelay: `${Math.min(index * 50, 200)}ms` }}
                   >
                     <div
-                      className={`max-w-[80%] rounded-[28px] px-5 py-3.5 backdrop-blur-md shadow-xl 
-                        transition-all duration-300 ease-in-out cursor-default select-text
-                        hover:scale-[1.02] active:scale-[0.98]
+                      className={`max-w-[85%] md:max-w-[75%] rounded-[24px] px-5 py-3.5 backdrop-blur-xl 
+                        transition-all duration-300 ease-out cursor-default select-text
                         ${
                           message.role === "user"
-                            ? `bg-gradient-to-br from-cyan-500/20 to-blue-600/20 
-                               dark:from-cyan-500/20 dark:to-blue-600/20
-                               border border-cyan-400/20 
-                               shadow-[0_0_15px_rgba(34,211,238,0.15),inset_0_0.5px_0_rgba(255,215,0,0.08)]
-                               hover:shadow-[0_0_20px_rgba(34,211,238,0.2),inset_0_1px_0_rgba(255,215,0,0.12),0_-1px_8px_rgba(255,215,0,0.05)]
-                               hover:border-[rgba(255,215,0,0.15)]`
-                            : `bg-neutral-800/70 dark:bg-neutral-800/70
-                               border border-white/[0.08] 
-                               shadow-[0_0_20px_rgba(129,140,248,0.1),inset_0_0.5px_0_rgba(255,215,0,0.06)]
-                               hover:shadow-[0_0_25px_rgba(129,140,248,0.15),inset_0_1px_0_rgba(255,215,0,0.1),0_-1px_6px_rgba(255,215,0,0.04)]
-                               hover:border-[rgba(255,215,0,0.12)]`
+                            ? "bg-gradient-to-br from-primary/25 to-primary/15 text-foreground border border-primary/20 shadow-[0_2px_12px_rgba(var(--primary),0.1)]"
+                            : "bg-white/[0.04] text-foreground/90 border border-white/[0.06] shadow-[0_2px_12px_rgba(0,0,0,0.1)]"
                         }`}
-                      style={{
-                        whiteSpace: "pre-wrap",
-                        wordBreak: "break-word",
-                      }}
                     >
-                      <p className="text-sm leading-relaxed text-white/90 dark:text-white/90">{displayContent}</p>
+                      <p className="text-sm leading-relaxed whitespace-pre-wrap">{displayContent}</p>
+
+                      {showPlayButton && (
+                        <button
+                          onClick={() => onPlayMessage(displayContent)}
+                          className="mt-2 flex items-center gap-1.5 text-xs text-primary/60 hover:text-primary transition-colors"
+                          title={language === "pl" ? "Odtwórz" : "Play"}
+                        >
+                          <Volume2 className="h-3.5 w-3.5" />
+                          <span>{language === "pl" ? "Odtwórz" : "Play"}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
               )
             })}
+
             {isLoading && (
               <div className="flex justify-start animate-in fade-in slide-in-from-bottom-2 duration-300">
-                <div className="rounded-[28px] bg-neutral-800/70 dark:bg-neutral-800/70 backdrop-blur-md border border-white/[0.08] px-5 py-3.5 shadow-[0_0_20px_rgba(129,140,248,0.1),inset_0_0.5px_0_rgba(255,215,0,0.06)] transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] hover:shadow-[0_0_25px_rgba(129,140,248,0.15),inset_0_1px_0_rgba(255,215,0,0.1),0_-1px_6px_rgba(255,215,0,0.04)] hover:border-[rgba(255,215,0,0.12)]">
+                <div className="rounded-[24px] bg-white/[0.04] px-5 py-4 backdrop-blur-xl border border-white/[0.06]">
                   <div className="flex items-center gap-2">
-                    <Loader2 className="h-4 w-4 animate-spin text-purple-400/80" />
-                    <span className="text-xs text-white/50 dark:text-white/50">Adaptain thinking...</span>
+                    <Loader2 className="h-4 w-4 animate-spin text-primary/60" />
+                    <span className="text-sm text-foreground/50">{language === "pl" ? "Myślę..." : "Thinking..."}</span>
                   </div>
                 </div>
               </div>
             )}
+
             <div ref={messagesEndRef} />
           </div>
         )}

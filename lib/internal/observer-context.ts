@@ -17,6 +17,81 @@ import {
 
 import { DEV_FEATURES, type DevFeature } from "./features"
 
+import { resolveInsightUsingKnowledge } from "@/lib/adaptain/therapeutic-knowledge-base"
+
+// =============================================================================
+// =============================================================================
+
+export interface ObserverLog {
+  stage: string
+  insight: {
+    detected: boolean
+    depth?: number
+    category?: string
+    id?: string
+  } | null
+  response: {
+    text: string
+    questionSource?: string
+    hasResolution?: boolean
+  }
+  flags: {
+    isInsight: boolean
+    knowledgeUsed: boolean
+    resolutionGenerated: boolean
+    osCoreMode?: string
+    hdrlMode?: string
+    conversationMode?: string
+  }
+  timestamp?: number
+}
+
+const observerLogs: ObserverLog[] = []
+const MAX_OBSERVER_LOGS = 100
+
+export function logObserverContext(log: ObserverLog): void {
+  const enrichedLog = {
+    ...log,
+    timestamp: Date.now(),
+  }
+
+  observerLogs.push(enrichedLog)
+
+  // Keep only last N logs
+  if (observerLogs.length > MAX_OBSERVER_LOGS) {
+    observerLogs.shift()
+  }
+
+  // Console output for debugging
+  console.log(
+    "[OBSERVER]",
+    JSON.stringify({
+      stage: enrichedLog.stage,
+      insight: enrichedLog.insight?.detected
+        ? {
+            depth: enrichedLog.insight.depth,
+            category: enrichedLog.insight.category,
+          }
+        : null,
+      flags: enrichedLog.flags,
+      responseLength: enrichedLog.response.text.length,
+      questionSource: enrichedLog.response.questionSource,
+    }),
+  )
+}
+
+export function getObserverLogs(): ObserverLog[] {
+  return [...observerLogs]
+}
+
+export function getLastObserverLog(): ObserverLog | null {
+  return observerLogs.length > 0 ? observerLogs[observerLogs.length - 1] : null
+}
+
+export function clearObserverLogs(): void {
+  observerLogs.length = 0
+}
+
 // =============================================================================
 // AGGREGATED CONTEXT FOR OBSERVER USE
 // =============================================================================
@@ -987,49 +1062,342 @@ function generateIntegrationNotes(layer: string, area: string | null): string {
 }
 
 // =============================================================================
-// BREAKTHROUGH TRACKING
+// CORE BLOCKER DETECTION AND FIX SUGGESTION
 // =============================================================================
 
-export interface BreakthroughTrackingEntry {
+import type { Insight, InsightCategory } from "@/lib/adaptain/insight"
+import { buildNarrativeThreads } from "@/lib/adaptain/narrative-engine"
+
+export interface SessionInsightHistory {
   sessionId: string
   timestamp: number
-  type: "emotional" | "cognitive"
-  coreInsight: string
-  savedToReflections: boolean
-  voiceNotePlayed: boolean
+  insights: Insight[]
 }
 
-const breakthroughLog: BreakthroughTrackingEntry[] = []
+export interface InsightStats {
+  total: number
+  byCategory: Record<InsightCategory, number>
+  avgDepth: number
+  resolutionRate: number
+  repetitionRate: number
+}
 
-export function logBreakthroughToObserver(entry: BreakthroughTrackingEntry): void {
-  breakthroughLog.push(entry)
-  // Keep only last 50 entries
-  if (breakthroughLog.length > 50) {
-    breakthroughLog.shift()
+export interface FailurePattern {
+  type: "stagnation" | "repetition" | "shallow" | "disconnected"
+  severity: "low" | "medium" | "high"
+  evidence: string[]
+}
+
+export interface CoreBlocker {
+  id: string
+  name: string
+  description: string
+  affectedLayers: string[]
+  severity: "low" | "medium" | "high" | "critical"
+}
+
+export interface CoreFix {
+  module: string
+  action: string
+  parameters: Record<string, unknown>
+  priority: number
+}
+
+export interface CoreFixSuggestion {
+  blocker: CoreBlocker
+  fix: CoreFix
+  rationale: string
+  prompt: string
+}
+
+function flatten<T>(arrays: T[][]): T[] {
+  return arrays.reduce((acc, arr) => acc.concat(arr), [])
+}
+
+function analyzeInsightPatterns(insights: Insight[]): InsightStats {
+  if (insights.length === 0) {
+    return {
+      total: 0,
+      byCategory: { cognitive: 0, emotional: 0, somatic: 0 },
+      avgDepth: 0,
+      resolutionRate: 0,
+      repetitionRate: 0,
+    }
+  }
+
+  const byCategory: Record<InsightCategory, number> = { cognitive: 0, emotional: 0, somatic: 0 }
+  let totalDepth = 0
+  const coreInsights = new Set<string>()
+  let duplicates = 0
+
+  for (const insight of insights) {
+    byCategory[insight.category]++
+    totalDepth += insight.depth
+
+    const normalized = insight.coreInsight.toLowerCase().trim()
+    if (coreInsights.has(normalized)) {
+      duplicates++
+    } else {
+      coreInsights.add(normalized)
+    }
+  }
+
+  return {
+    total: insights.length,
+    byCategory,
+    avgDepth: totalDepth / insights.length,
+    resolutionRate: insights.filter((i) => i.depth >= 4).length / insights.length,
+    repetitionRate: duplicates / insights.length,
   }
 }
 
-export function getBreakthroughLog(): BreakthroughTrackingEntry[] {
-  return [...breakthroughLog]
+function detectNarrativeStagnation(insights: Insight[]): FailurePattern[] {
+  const patterns: FailurePattern[] = []
+  const threads = buildNarrativeThreads(insights)
+
+  // Check for shallow threads (no progression)
+  const shallowThreads = threads.filter((t) => t.arc === "beginning" && t.insights.length > 3)
+  if (shallowThreads.length > 0) {
+    patterns.push({
+      type: "stagnation",
+      severity: shallowThreads.length > 2 ? "high" : "medium",
+      evidence: shallowThreads.map((t) => `Thread "${t.theme}" stuck at beginning with ${t.insights.length} insights`),
+    })
+  }
+
+  // Check for repetition (same core insight appearing multiple times)
+  const coreInsightCounts = new Map<string, number>()
+  for (const insight of insights) {
+    const key = insight.coreInsight.toLowerCase().slice(0, 50)
+    coreInsightCounts.set(key, (coreInsightCounts.get(key) || 0) + 1)
+  }
+  const repeatedInsights = Array.from(coreInsightCounts.entries()).filter(([, count]) => count > 2)
+  if (repeatedInsights.length > 0) {
+    patterns.push({
+      type: "repetition",
+      severity: repeatedInsights.some(([, c]) => c > 4) ? "high" : "medium",
+      evidence: repeatedInsights.map(([text, count]) => `"${text}" repeated ${count} times`),
+    })
+  }
+
+  // Check for shallow depth overall
+  const avgDepth = insights.reduce((sum, i) => sum + i.depth, 0) / (insights.length || 1)
+  if (avgDepth < 2 && insights.length > 5) {
+    patterns.push({
+      type: "shallow",
+      severity: avgDepth < 1.5 ? "high" : "medium",
+      evidence: [`Average insight depth: ${avgDepth.toFixed(2)} (expected >= 2.5)`],
+    })
+  }
+
+  // Check for disconnected insights (no thematic grouping)
+  if (threads.length === 0 && insights.length > 3) {
+    patterns.push({
+      type: "disconnected",
+      severity: "medium",
+      evidence: [`${insights.length} insights with no narrative threads formed`],
+    })
+  }
+
+  return patterns
 }
 
-export function getBreakthroughStats(): {
-  total: number
-  emotional: number
-  cognitive: number
-  savedToReflections: number
-  lastBreakthrough: BreakthroughTrackingEntry | null
-} {
-  const emotional = breakthroughLog.filter((b) => b.type === "emotional").length
-  const cognitive = breakthroughLog.filter((b) => b.type === "cognitive").length
-  const savedToReflections = breakthroughLog.filter((b) => b.savedToReflections).length
+function detectDominantBlocker(stats: InsightStats, patterns: FailurePattern[]): CoreBlocker {
+  // Priority: critical patterns first
+  const highSeverityPatterns = patterns.filter((p) => p.severity === "high")
+
+  if (highSeverityPatterns.some((p) => p.type === "repetition")) {
+    return {
+      id: "question-repetition",
+      name: "Question Repetition Loop",
+      description: "System is asking similar questions repeatedly, preventing depth progression",
+      affectedLayers: ["dialogue-plan.ts", "session-memory.ts", "QuestionHistoryTracker"],
+      severity: "critical",
+    }
+  }
+
+  if (highSeverityPatterns.some((p) => p.type === "stagnation")) {
+    return {
+      id: "narrative-stagnation",
+      name: "Narrative Stagnation",
+      description: "Insights are not progressing through narrative arcs (beginning → climax → resolution)",
+      affectedLayers: ["narrative-engine.ts", "insight.ts", "generateResolution"],
+      severity: "high",
+    }
+  }
+
+  if (highSeverityPatterns.some((p) => p.type === "shallow")) {
+    return {
+      id: "shallow-engagement",
+      name: "Shallow Engagement",
+      description: "Insights remain at surface level (depth < 2.5), system not deepening",
+      affectedLayers: ["os-core.ts", "DEEP_RESPONSE", "buildStyleGovernor"],
+      severity: "high",
+    }
+  }
+
+  if (stats.resolutionRate < 0.1 && stats.total > 5) {
+    return {
+      id: "missing-resolution",
+      name: "Missing Resolution Mapping",
+      description: "Insights detected but not converted to actionable resolutions",
+      affectedLayers: ["insight.ts", "generateResolution", "conversation-kernel.ts"],
+      severity: "medium",
+    }
+  }
+
+  if (patterns.some((p) => p.type === "disconnected")) {
+    return {
+      id: "disconnected-insights",
+      name: "Disconnected Insights",
+      description: "Insights are not forming coherent narrative threads",
+      affectedLayers: ["narrative-engine.ts", "buildNarrativeThreads", "session-memory.ts"],
+      severity: "medium",
+    }
+  }
+
+  // Default: no major blocker
+  return {
+    id: "none",
+    name: "No Critical Blocker",
+    description: "System is operating within normal parameters",
+    affectedLayers: [],
+    severity: "low",
+  }
+}
+
+interface SessionStructureSnapshot {
+  totalTurns: number
+  insightCount: number
+  lastMode: string
+  activeModules: string[]
+}
+
+function getSessionStructureSnapshot(): SessionStructureSnapshot {
+  return {
+    totalTurns: 0, // Would be populated from actual session
+    insightCount: 0,
+    lastMode: "THERAPEUTIC",
+    activeModules: ["generateResolution", "QuestionHistoryTracker", "DEEP_RESPONSE"],
+  }
+}
+
+function suggestNextIntervention(
+  blocker: CoreBlocker,
+  context: { availableModules: string[]; sessionStructure: SessionStructureSnapshot },
+): CoreFix {
+  switch (blocker.id) {
+    case "question-repetition":
+      return {
+        module: "QuestionHistoryTracker",
+        action: "increase_history_size",
+        parameters: { newSize: 30, similarityThreshold: 0.4 },
+        priority: 1,
+      }
+
+    case "narrative-stagnation":
+      return {
+        module: "generateResolution",
+        action: "force_resolution_generation",
+        parameters: { minDepthForResolution: 2, alwaysIncludeAction: true },
+        priority: 1,
+      }
+
+    case "shallow-engagement":
+      return {
+        module: "DEEP_RESPONSE",
+        action: "lower_activation_threshold",
+        parameters: { conflictThreshold: 0.5, depthThreshold: 2 },
+        priority: 2,
+      }
+
+    case "missing-resolution":
+      return {
+        module: "generateResolution",
+        action: "enable_resolution_injection",
+        parameters: { injectIntoHDRL: true, appendToResponse: true },
+        priority: 1,
+      }
+
+    case "disconnected-insights":
+      return {
+        module: "narrativeTracker",
+        action: "enable_theme_grouping",
+        parameters: { minInsightsForThread: 2, forceThemeExtraction: true },
+        priority: 2,
+      }
+
+    default:
+      return {
+        module: "none",
+        action: "monitor",
+        parameters: {},
+        priority: 0,
+      }
+  }
+}
+
+function explainWhyFixHelps(blocker: CoreBlocker, fix: CoreFix): string {
+  const explanations: Record<string, string> = {
+    "question-repetition": `Increasing QuestionHistoryTracker size to ${fix.parameters.newSize} and lowering similarity threshold to ${fix.parameters.similarityThreshold} will prevent the system from asking similar questions within a larger window of conversation history.`,
+    "narrative-stagnation": `Forcing resolution generation at depth ${fix.parameters.minDepthForResolution} ensures that insights don't stagnate at the "beginning" arc but progress toward actionable conclusions.`,
+    "shallow-engagement": `Lowering DEEP_RESPONSE activation thresholds (conflict: ${fix.parameters.conflictThreshold}, depth: ${fix.parameters.depthThreshold}) will trigger deeper, more substantive responses earlier in the conversation.`,
+    "missing-resolution": `Enabling resolution injection ensures that every detected insight is mapped to an actionable next step, breaking the pattern of generic follow-up questions.`,
+    "disconnected-insights": `Enabling theme grouping with minimum ${fix.parameters.minInsightsForThread} insights will force narrative thread formation, creating coherent conversation arcs.`,
+  }
+  return explanations[blocker.id] || "This fix addresses the detected blocker by adjusting system parameters."
+}
+
+function generateSystemPromptForFix(fix: CoreFix): string {
+  const prompts: Record<string, string> = {
+    QuestionHistoryTracker: `// Adjust QuestionHistoryTracker in session-memory.ts
+const MAX_QUESTION_HISTORY = ${fix.parameters.newSize || 20}
+const SIMILARITY_THRESHOLD = ${fix.parameters.similarityThreshold || 0.5}
+
+// In isTooSimilar(), use the new threshold for word overlap calculation`,
+
+    generateResolution: `// In insight.ts generateResolution()
+// Lower depth requirement and ensure action is always included
+if (insight.depth >= ${fix.parameters.minDepthForResolution || 2}) {
+  return buildResolutionPlan(insight, { alwaysIncludeAction: true })
+}`,
+
+    DEEP_RESPONSE: `// In os-core.ts detectDeepResponseMode()
+const CONFLICT_THRESHOLD = ${fix.parameters.conflictThreshold || 0.5}
+const DEPTH_THRESHOLD = ${fix.parameters.depthThreshold || 2}
+
+if (latentState.conflict > CONFLICT_THRESHOLD || insightDepth >= DEPTH_THRESHOLD) {
+  return "DEEP_RESPONSE"
+}`,
+
+    narrativeTracker: `// In narrative-engine.ts buildNarrativeThreads()
+const MIN_INSIGHTS_FOR_THREAD = ${fix.parameters.minInsightsForThread || 2}
+
+// Force theme extraction even with fewer insights
+if (insights.length >= MIN_INSIGHTS_FOR_THREAD) {
+  return extractThemes(insights, { forceGrouping: true })
+}`,
+  }
+  return prompts[fix.module] || `// Apply fix to ${fix.module}: ${fix.action}`
+}
+
+export async function detectCoreBlockerAndSuggestFix(
+  sessionHistory: SessionInsightHistory[],
+): Promise<CoreFixSuggestion> {
+  const allInsights = flatten(sessionHistory.map((s) => s.insights))
+  const insightStats = analyzeInsightPatterns(allInsights)
+  const failurePatterns = detectNarrativeStagnation(allInsights)
+  const blocker = detectDominantBlocker(insightStats, failurePatterns)
+  const fix = suggestNextIntervention(blocker, {
+    availableModules: ["generateResolution", "intentDetector", "knowledgeLinker", "narrativeTracker"],
+    sessionStructure: getSessionStructureSnapshot(),
+  })
 
   return {
-    total: breakthroughLog.length,
-    emotional,
-    cognitive,
-    savedToReflections,
-    lastBreakthrough: breakthroughLog[breakthroughLog.length - 1] || null,
+    blocker,
+    fix,
+    rationale: explainWhyFixHelps(blocker, fix),
+    prompt: generateSystemPromptForFix(fix),
   }
 }
 
@@ -1038,3 +1406,118 @@ export function getBreakthroughStats(): {
 // =============================================================================
 
 export { ADAPTAIN_IDENTITY, ADAPTAIN_MISSION, ADAPTAIN_PRINCIPLES, ADAPTAIN_MODALITIES, ADAPTAIN_ANTIPATTERNS }
+
+// =============================================================================
+// =============================================================================
+
+import type { CausalLink } from "@/lib/adaptain/session-memory"
+
+export interface ResolutionVoiceContext {
+  insight: Insight
+  causalLinks?: CausalLink[]
+  sessionHasResolution?: boolean
+}
+
+// Updated generateResolutionVoice signature and return type
+export interface ResolutionVoiceOutput {
+  text: string
+  type: "resolution"
+  shouldMarkResolution: boolean
+}
+
+/**
+ * Generates deep, transformational voice response for insights with depth >= 3
+ * Produces resolution-focused content based on category, causal chains, and insight depth
+ */
+export function generateResolutionVoice(
+  insights: Insight[], // Accepts an array of insights
+  causalLinks: CausalLink[] = [],
+  voice: "fennek" | "default" = "fennek", // Added voice parameter
+): ResolutionVoiceOutput | null {
+  // Find deep insight without resolution
+  const deepInsight = insights.find((i) => i.depth >= 3 && !i.hasResolution)
+  if (!deepInsight) return null
+
+  // Try to resolve using knowledge base first
+  const knowledgeResolution = resolveInsightUsingKnowledge(deepInsight)
+  if (knowledgeResolution) {
+    // Mark insight as resolved
+    deepInsight.hasResolution = true
+
+    return {
+      text: knowledgeResolution.text,
+      type: "resolution",
+      shouldMarkResolution: true,
+    }
+  }
+
+  // Fallback to existing pattern-based resolution
+  const promptLines: string[] = []
+
+  // Opening based on voice style
+  if (voice === "fennek") {
+    promptLines.push("To, co teraz widzisz, jest ważne.")
+  } else {
+    promptLines.push("Zauważam coś znaczącego w tym, co powiedziałeś.")
+  }
+
+  // Pattern detection from insight content
+  const content = (deepInsight.coreInsight || deepInsight.userText || "").toLowerCase()
+
+  const hasFearPattern = /lęk|strach|boję się|przeraża/.test(content)
+  const hasSelfImagePattern = /niewystarczający|gorszy|nie jestem dość|nie zasługuję/.test(content)
+  const hasFamilyPattern = /ojciec|matka|rodzina|rodzice|dzieciństwo/.test(content)
+
+  // Category-specific reflections
+  if (hasFearPattern) {
+    promptLines.push("Dostrzegasz, że lęk napędza wiele Twoich działań.")
+    promptLines.push("To już bardzo głęboka obserwacja.")
+    promptLines.push("Co byłoby dla Ciebie możliwe, gdyby ten lęk nie kierował Twoimi decyzjami?")
+  } else if (hasSelfImagePattern) {
+    promptLines.push("Wydaje się, że dotykasz swojego obrazu siebie.")
+    promptLines.push("Zastanów się: czy to Twoje własne przekonanie, czy głos, który przejąłeś od kogoś?")
+  } else if (hasFamilyPattern) {
+    promptLines.push("Widzisz wzór, który powtarza się w Twojej relacji z rodziną.")
+    promptLines.push("Czy ten schemat służy Ci teraz, czy może już czas go zakończyć?")
+  }
+
+  // Causal chain reflection
+  if (causalLinks.length > 1) {
+    const chainTexts = causalLinks.map((link) => {
+      const fromText = link.from.coreInsight || link.from.userText?.slice(0, 30) || "..."
+      const toText = link.to.coreInsight || link.to.userText?.slice(0, 30) || "..."
+      return `${fromText.slice(0, 25)}... → ${toText.slice(0, 25)}...`
+    })
+
+    promptLines.push("Zauważam ciąg zależności w tym, co mówisz:")
+    promptLines.push(`→ ${chainTexts.slice(0, 3).join(" → ")}`)
+    promptLines.push("Które ogniwo tego łańcucha mógłbyś dziś zmienić?")
+  }
+
+  // Depth-specific deepening
+  if (deepInsight.depth >= 4) {
+    promptLines.push("To, co teraz widzisz, sięga głęboko.")
+    promptLines.push("Pozwól sobie poczuć, co to oznacza dla Ciebie.")
+  }
+
+  // Fallback if no specific pattern matched (only opener added)
+  if (promptLines.length === 1) {
+    promptLines.push("Co z tego, co teraz rozumiesz, chciałbyś zacząć zmieniać w swoim działaniu?")
+  }
+
+  // Mark insight as resolved
+  deepInsight.hasResolution = true
+
+  return {
+    text: promptLines.join(" "),
+    type: "resolution",
+    shouldMarkResolution: true,
+  }
+}
+
+/**
+ * Check if resolution should be generated for given insight
+ */
+export function shouldGenerateResolution(insight: Insight, sessionHasResolution: boolean): boolean {
+  return insight.depth >= 3 && !sessionHasResolution
+}

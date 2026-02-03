@@ -1,10 +1,19 @@
 "use client"
 
-import { Mic, Loader2, Volume2, RefreshCw, Bug, Brain } from "lucide-react"
+import Link from "next/link"
+import { Mic, Loader2, Volume2, RefreshCw, Bug, Brain, BookOpen, History, LogOut, User } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import type { VoiceState, Language } from "./therapy-screen"
-import type { SessionFlowStage } from "@/lib/adaptain/types"
 import { SessionProgress } from "./session-progress"
+import type { Profile } from "@/lib/hooks/use-profile"
+import type { SessionFlowStage } from "./therapy-screen" // Declared SessionFlowStage
 
 interface TopHudProps {
   readiness: number
@@ -18,6 +27,9 @@ interface TopHudProps {
   showDebugButton?: boolean
   sessionStage: SessionFlowStage
   showExperimental?: boolean
+  profile?: Profile | null
+  userEmail?: string | null
+  onSignOut?: () => void
 }
 
 export function TopHud({
@@ -31,7 +43,10 @@ export function TopHud({
   onToggleDebug,
   showDebugButton,
   sessionStage,
-  showExperimental = false, // Default to false, can be enabled for future updates
+  showExperimental = false,
+  profile,
+  userEmail,
+  onSignOut,
 }: TopHudProps) {
   const voiceStateConfig = {
     idle: { label: "", icon: null, color: "text-muted-foreground/50" },
@@ -49,9 +64,34 @@ export function TopHud({
     reflective: { color: "bg-violet-500/20 text-violet-400" },
   }
 
+  const displayName = profile?.display_name || userEmail?.split("@")[0] || null
+
   return (
     <header className="flex items-center justify-between bg-transparent px-4 py-3 md:px-6 md:py-4">
       <div className="flex items-center gap-3 md:gap-5">
+        <div className="flex items-center gap-1">
+          <Link href="/history">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 w-8 p-0 rounded-full text-muted-foreground/50 hover:text-muted-foreground hover:bg-white/[0.05] transition-all"
+              title={language === "en" ? "Session History" : "Historia sesji"}
+            >
+              <History className="h-4 w-4" />
+            </Button>
+          </Link>
+          <Link href="/journal">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 w-8 p-0 rounded-full text-muted-foreground/50 hover:text-muted-foreground hover:bg-white/[0.05] transition-all"
+              title={language === "en" ? "Journal" : "Dziennik"}
+            >
+              <BookOpen className="h-4 w-4" />
+            </Button>
+          </Link>
+        </div>
+
         {showExperimental && <SessionProgress stage={sessionStage} />}
 
         {VoiceIcon && (
@@ -72,6 +112,55 @@ export function TopHud({
       </div>
 
       <div className="flex items-center gap-2">
+        <span className="text-[9px] font-mono text-muted-foreground/40 px-1.5 py-0.5 rounded bg-muted/20">
+          {userEmail ? `✓ ${userEmail.split("@")[0]}` : "anon"}
+        </span>
+
+        {displayName && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 gap-1.5 px-3 rounded-full text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-white/[0.05] transition-all"
+              >
+                <User className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline max-w-[100px] truncate">
+                  {language === "en" ? `Hi, ${displayName}` : `Witaj, ${displayName}`}
+                </span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem asChild>
+                <Link href="/profile/setup" className="flex items-center gap-2">
+                  <User className="h-4 w-4" />
+                  {language === "en" ? "Profile" : "Profil"}
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {onSignOut && (
+                <DropdownMenuItem onClick={onSignOut} className="flex items-center gap-2 text-red-400">
+                  <LogOut className="h-4 w-4" />
+                  {language === "en" ? "Sign out" : "Wyloguj"}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+
+        {!displayName && userEmail && onSignOut && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onSignOut}
+            className="h-8 gap-1.5 px-3 rounded-full text-xs text-red-400/70 hover:text-red-400 hover:bg-red-500/10 transition-all"
+            title={language === "en" ? "Sign out" : "Wyloguj"}
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Wyloguj</span>
+          </Button>
+        )}
+
         {showDebugButton && onToggleDebug && (
           <Button
             variant="ghost"

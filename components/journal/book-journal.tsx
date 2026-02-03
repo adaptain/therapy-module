@@ -12,9 +12,12 @@ import {
   updateJournalEntry,
   deleteJournalEntry,
   getUserProfile,
+  isValidUUID,
+  getStorageNamespace,
 } from "@/lib/adaptain/storage"
 import type { JournalEntry } from "@/lib/adaptain/types"
-import { toast } from "sonner"
+import { toast } from "@/components/ui/use-toast"
+import { useProfile } from "@/lib/hooks/use-profile"
 
 function formatDate(ts: number): string {
   return new Date(ts).toLocaleDateString("pl-PL", {
@@ -116,11 +119,11 @@ function useVoiceDictation(onTranscript: (text: string) => void) {
           if (transcript.trim()) {
             onTranscript(cleanPolishArtifacts(transcript))
           } else {
-            toast.error("Nie udało się rozpoznać mowy. Spróbuj ponownie.")
+            toast({ title: "Nie udało się rozpoznać mowy", description: "Spróbuj ponownie", variant: "destructive" })
           }
         } catch (error) {
           console.error("[Journal] STT error:", error)
-          toast.error("Nie udało się rozpoznać mowy. Spróbuj ponownie.")
+          toast({ title: "Nie udało się rozpoznać mowy", description: "Spróbuj ponownie", variant: "destructive" })
         } finally {
           setIsTranscribing(false)
         }
@@ -135,7 +138,7 @@ function useVoiceDictation(onTranscript: (text: string) => void) {
       }, 1000)
     } catch (error) {
       console.error("[Journal] Mic permission error:", error)
-      toast.error("Brak dostępu do mikrofonu")
+      toast({ title: "Brak dostępu do mikrofonu", variant: "destructive" })
     }
   }, [onTranscript])
 
@@ -216,6 +219,49 @@ function VoiceButton({
   )
 }
 
+function deduplicateEntries(entries: JournalEntry[]): JournalEntry[] {
+  const seen = new Set<string>()
+  return entries.filter((entry) => {
+    // Create stable key from session_id + created_at (or just id + created_at)
+    const stableKey = `${entry.id}_${entry.createdAt}`
+    if (seen.has(stableKey)) {
+      return false
+    }
+    seen.add(stableKey)
+    return true
+  })
+}
+
+function DevJournalBanner({
+  authUserId,
+  dataSource,
+  entriesCount,
+  storageNamespace,
+}: {
+  authUserId: string | null
+  dataSource: "local" | "supabase"
+  entriesCount: number
+  storageNamespace: string
+}) {
+  if (process.env.NODE_ENV === "production") return null
+
+  return (
+    <div className="mb-4 rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-xs font-mono">
+      <div className="font-semibold text-amber-400 mb-1">DEV: Journal Isolation</div>
+      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-muted-foreground">
+        <span>auth_user_id:</span>
+        <span className="text-foreground">{authUserId?.slice(0, 8) || "null"}...</span>
+        <span>dataSource:</span>
+        <span className={dataSource === "supabase" ? "text-green-400" : "text-amber-400"}>{dataSource}</span>
+        <span>entries_count:</span>
+        <span className="text-foreground">{entriesCount}</span>
+        <span>storage_namespace:</span>
+        <span className="text-foreground">{storageNamespace}</span>
+      </div>
+    </div>
+  )
+}
+
 export function BookJournal() {
   const [entries, setEntries] = useState<JournalEntry[]>([])
   const [selectedEntry, setSelectedEntry] = useState<JournalEntry | null>(null)
@@ -227,6 +273,9 @@ export function BookJournal() {
   const [userId, setUserId] = useState<string>("")
   const [isMobile, setIsMobile] = useState(false)
   const [mobileView, setMobileView] = useState<"list" | "detail">("list")
+  const [dataSource, setDataSource] = useState<"local" | "supabase">("local")
+
+  const { profile, loading: profileLoading } = useProfile()
 
   const handleTranscript = useCallback((text: string) => {
     setEditContent((prev) => {
@@ -235,21 +284,46 @@ export function BookJournal() {
       }
       return text
     })
-    toast.success("Dodano transkrypcję")
+    toast({ title: "Dodano transkrypcję" })
   }, [])
 
   const voiceDictation = useVoiceDictation(handleTranscript)
 
   useEffect(() => {
-    const profile = getUserProfile()
-    setUserId(profile.userId)
-    setEntries(loadJournalEntries(profile.userId))
+    if (profileLoading) return
+
+    const hasValidUserId = isValidUUID(profile?.id)
+
+    if (process.env.NODE_ENV === "development") {
+      console.log("[journal] Loading entries:", {
+        profileId: profile?.id,
+        hasValidUserId,
+        storageNamespace: getStorageNamespace(),
+      })
+    }
+
+    const effectiveUserId = hasValidUserId && profile?.id ? profile.id : getUserProfile().userId
+    setUserId(effectiveUserId)
+
+    const rawEntries = loadJournalEntries(effectiveUserId)
+    const dedupedEntries = deduplicateEntries(rawEntries)
+
+    if (process.env.NODE_ENV === "development" && rawEntries.length !== dedupedEntries.length) {
+      console.log("[journal] Deduped entries:", {
+        before: rawEntries.length,
+        after: dedupedEntries.length,
+        removed: rawEntries.length - dedupedEntries.length,
+      })
+    }
+
+    setEntries(dedupedEntries)
+    setDataSource(hasValidUserId ? "supabase" : "local")
 
     const checkMobile = () => setIsMobile(window.innerWidth < 768)
     checkMobile()
     window.addEventListener("resize", checkMobile)
     return () => window.removeEventListener("resize", checkMobile)
-  }, [])
+  }, [profile, profileLoading])
 
   const filteredEntries = entries.filter(
     (e) =>
@@ -268,7 +342,7 @@ export function BookJournal() {
 
   const handleSave = () => {
     if (!editContent.trim()) {
-      toast.error("Treść wpisu nie może być pusta")
+      toast({ title: "Treść wpisu nie może być pusta", variant: "destructive" })
       return
     }
 
@@ -286,7 +360,7 @@ export function BookJournal() {
       appendJournalEntry(newEntry)
       setEntries((prev) => [newEntry, ...prev])
       setSelectedEntry(newEntry)
-      toast.success("Zapisano wpis")
+      toast({ title: "Zapisano wpis" })
     } else if (selectedEntry) {
       updateJournalEntry(userId, selectedEntry.id, {
         title,
@@ -295,7 +369,7 @@ export function BookJournal() {
       const updated = { ...selectedEntry, title, content: editContent.trim(), updatedAt: Date.now() }
       setEntries((prev) => prev.map((e) => (e.id === selectedEntry.id ? updated : e)))
       setSelectedEntry(updated)
-      toast.success("Zaktualizowano wpis")
+      toast({ title: "Zaktualizowano wpis" })
     }
 
     setIsCreating(false)
@@ -309,7 +383,7 @@ export function BookJournal() {
       setSelectedEntry(null)
       if (isMobile) setMobileView("list")
     }
-    toast.success("Usunięto wpis")
+    toast({ title: "Usunięto wpis" })
   }
 
   const handleSelectEntry = (entry: JournalEntry) => {
@@ -338,11 +412,15 @@ export function BookJournal() {
     }
   }
 
-  // Mobile view
   if (isMobile) {
     return (
       <div className="flex h-full flex-col bg-background">
-        {/* Mobile header */}
+        <DevJournalBanner
+          authUserId={profile?.id || null}
+          dataSource={dataSource}
+          entriesCount={entries.length}
+          storageNamespace={getStorageNamespace()}
+        />
         <div className="flex items-center justify-between border-b border-border/30 p-4">
           <div className="flex items-center gap-2">
             <BookOpen className="h-5 w-5 text-emerald-400" />
@@ -359,115 +437,57 @@ export function BookJournal() {
             </Button>
           </div>
         </div>
-
-        {mobileView === "list" ? (
-          <div className="flex-1 overflow-hidden">
-            <div className="p-4">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  placeholder="Szukaj..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-9 bg-muted/30"
-                />
-              </div>
+        <div className="flex-1 overflow-hidden">
+          <div className="p-4">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder="Szukaj..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-9 bg-muted/30"
+              />
             </div>
-            <ScrollArea className="flex-1 px-4">
-              {filteredEntries.length === 0 ? (
-                <div className="py-12 text-center text-muted-foreground">
-                  <BookOpen className="mx-auto h-12 w-12 opacity-30" />
-                  <p className="mt-4">Brak wpisów</p>
-                  <Button variant="outline" size="sm" className="mt-4 bg-transparent" onClick={handleCreate}>
-                    Dodaj pierwszy wpis
-                  </Button>
-                </div>
-              ) : (
-                <div className="space-y-2 pb-4">
-                  {filteredEntries.map((entry) => (
-                    <button
-                      key={entry.id}
-                      onClick={() => handleSelectEntry(entry)}
-                      className="w-full rounded-lg border border-border/30 bg-card/50 p-3 text-left transition-colors hover:bg-card/80"
-                    >
-                      <p className="font-medium text-sm line-clamp-1">{entry.title}</p>
-                      <p className="text-xs text-muted-foreground mt-1">{formatDate(entry.createdAt)}</p>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </ScrollArea>
           </div>
-        ) : (
-          <div className="flex-1 overflow-hidden p-4">
-            {isEditing || isCreating ? (
-              <div className="flex h-full flex-col gap-4">
-                <Input
-                  placeholder="Tytuł (opcjonalnie)"
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  className="bg-muted/30"
-                />
-                <div className="flex justify-end">
-                  <VoiceButton
-                    isRecording={voiceDictation.isRecording}
-                    isTranscribing={voiceDictation.isTranscribing}
-                    recordingTime={voiceDictation.recordingTime}
-                    onToggle={voiceDictation.toggleRecording}
-                    formatTime={voiceDictation.formatTime}
-                  />
-                </div>
-                <Textarea
-                  placeholder="Treść wpisu..."
-                  value={editContent}
-                  onChange={(e) => setEditContent(e.target.value)}
-                  className="flex-1 resize-none bg-muted/30"
-                />
-                <div className="flex gap-2">
-                  <Button variant="outline" onClick={handleCancel} className="flex-1 bg-transparent">
-                    Anuluj
-                  </Button>
-                  <Button onClick={handleSave} className="flex-1">
-                    <Check className="mr-2 h-4 w-4" />
-                    Zapisz
-                  </Button>
-                </div>
-              </div>
-            ) : selectedEntry ? (
-              <div className="flex h-full flex-col">
-                <div className="flex items-start justify-between mb-4">
-                  <div>
-                    <h2 className="text-lg font-semibold">{selectedEntry.title}</h2>
-                    <p className="text-xs text-muted-foreground mt-1">{formatDate(selectedEntry.createdAt)}</p>
-                  </div>
-                  <div className="flex gap-1">
-                    <Button variant="ghost" size="icon" onClick={handleStartEdit}>
-                      <Edit2 className="h-4 w-4" />
-                    </Button>
-                    <Button variant="ghost" size="icon" onClick={() => handleDelete(selectedEntry.id)}>
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
-                  </div>
-                </div>
-                <ScrollArea className="flex-1">
-                  <p className="whitespace-pre-wrap text-sm text-foreground/90">{selectedEntry.content}</p>
-                </ScrollArea>
+          <ScrollArea className="flex-1 px-4">
+            {filteredEntries.length === 0 ? (
+              <div className="py-12 text-center text-muted-foreground">
+                <BookOpen className="mx-auto h-12 w-12 opacity-30" />
+                <p className="mt-4">Brak wpisów</p>
+                <Button variant="outline" size="sm" className="mt-4 bg-transparent" onClick={handleCreate}>
+                  Dodaj pierwszy wpis
+                </Button>
               </div>
             ) : (
-              <div className="flex h-full items-center justify-center text-muted-foreground">
-                Wybierz wpis lub utwórz nowy
+              <div className="space-y-2 pb-4">
+                {filteredEntries.map((entry) => (
+                  <button
+                    key={entry.id}
+                    onClick={() => handleSelectEntry(entry)}
+                    className="w-full rounded-lg border border-border/30 bg-card/50 p-3 text-left transition-colors hover:bg-card/80"
+                  >
+                    <p className="font-medium text-sm line-clamp-1">{entry.title}</p>
+                    <p className="text-xs text-muted-foreground mt-1">{formatDate(entry.createdAt)}</p>
+                  </button>
+                ))}
               </div>
             )}
-          </div>
-        )}
+          </ScrollArea>
+        </div>
       </div>
     )
   }
 
-  // Desktop "open book" layout
   return (
-    <div className="flex h-full min-h-[500px] overflow-hidden rounded-xl border border-border/20 bg-gradient-to-br from-card/80 to-card/60 shadow-xl">
-      {/* Left page - Entry list */}
+    <div className="flex h-full gap-6 rounded-lg border border-border/30 bg-card/50 backdrop-blur-sm overflow-hidden">
+      <div className="absolute top-0 left-0 right-0 z-10">
+        <DevJournalBanner
+          authUserId={profile?.id || null}
+          dataSource={dataSource}
+          entriesCount={entries.length}
+          storageNamespace={getStorageNamespace()}
+        />
+      </div>
       <div className="flex w-1/2 flex-col border-r border-border/20 bg-card/30">
         <div className="flex items-center justify-between border-b border-border/20 p-4">
           <div className="flex items-center gap-2">
@@ -479,7 +499,6 @@ export function BookJournal() {
             Dodaj wpis
           </Button>
         </div>
-
         <div className="p-4">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -491,7 +510,6 @@ export function BookJournal() {
             />
           </div>
         </div>
-
         <ScrollArea className="flex-1 px-4">
           {filteredEntries.length === 0 ? (
             <div className="py-12 text-center text-muted-foreground">
@@ -523,11 +541,7 @@ export function BookJournal() {
           )}
         </ScrollArea>
       </div>
-
-      {/* Spine divider */}
       <div className="w-2 bg-gradient-to-b from-border/10 via-border/30 to-border/10" />
-
-      {/* Right page - Entry detail/editor */}
       <div className="flex w-1/2 flex-col bg-card/20">
         {isEditing || isCreating ? (
           <div className="flex h-full flex-col p-6">

@@ -596,10 +596,12 @@ function buildAssistantInstruction(
     if (mirror) {
       parts.push(`
 [LUSTRO NARRACYJNE - WYMAGANE]
-Rozpocznij odpowiedź od odzwierciedlenia słów użytkownika:
-"${mirror.mirror_sentence}"
-Następnie dodaj hipotezę: "${mirror.underlayer_hypothesis}"
-MUSISZ użyć dokładnie tego cytatu: "${mirror.user_phrase_quoted}"`)
+Rozpocznij odpowiedź od odzwierciedlenia słów użytkownika.
+Do NOT quote the user's exact words unless they contain emotionally intense content.
+Use natural, warm language like:
+- "Rozumiem, to może być trudne."
+- "I understand, this can be difficult."
+Then continue with insight: "${mirror.underlayer_hypothesis}"`)
     }
 
     if (consent?.pending) {
@@ -653,11 +655,13 @@ Potem zadaj pytanie.`)
 
     if (mirror) {
       parts.push(`
-[NARRATIVE MIRROR - REQUIRED]
-Start your response by reflecting user's words:
-"${mirror.mirror_sentence}"
-Then add hypothesis: "${mirror.underlayer_hypothesis}"
-You MUST use this exact quote: "${mirror.user_phrase_quoted}"`)
+[EMPATHIC RESPONSE - REQUIRED]
+Start with an empathic acknowledgment of what the user is experiencing.
+Do NOT quote the user's exact words unless they contain emotionally intense content.
+Use natural, warm language like:
+- "Rozumiem, to może być trudne." (PL)
+- "I understand, this can be difficult." (EN)
+Then continue with insight: "${mirror.underlayer_hypothesis}"`)
     }
 
     if (consent?.pending) {

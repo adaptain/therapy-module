@@ -10,11 +10,88 @@ import type {
   SessionMemorySummary,
 } from "./types"
 
-const STORAGE_KEY = "adaptain_history"
+export function isValidUUID(str: string | null | undefined): boolean {
+  if (!str) return false
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  return uuidRegex.test(str)
+}
+
+let STORAGE_KEY = "adaptain_history"
 const JOURNAL_STORAGE_KEY = "adaptain.journal"
 const CONTINUITY_PROFILE_KEY = "adaptain_continuity_profile"
 const CONTINUITY_SKIPPED_KEY = "adaptain_continuity_skipped"
 const SESSION_MEMORY_KEY = "adaptain_session_memory"
+
+let currentNamespace: string | null = null
+
+export function setStorageNamespace(userId: string | null): void {
+  if (userId && isValidUUID(userId)) {
+    STORAGE_KEY = `adaptain_history_${userId}`
+    currentNamespace = userId
+  } else {
+    STORAGE_KEY = "adaptain_history_anonymous"
+    currentNamespace = "anonymous"
+  }
+  if (process.env.NODE_ENV === "development") {
+    console.log("[storage] Namespace set to:", STORAGE_KEY)
+  }
+}
+
+export function getStorageNamespace(): string {
+  return currentNamespace || "unset"
+}
+
+export function clearStorageNamespace(): void {
+  if (typeof window === "undefined") return
+  try {
+    // Clear current namespaced key
+    localStorage.removeItem(STORAGE_KEY)
+
+    const legacyKeys = [
+      "adaptain_history",
+      "adaptain.journal",
+      "adaptain_continuity_profile",
+      "adaptain_continuity_skipped",
+      "adaptain_session_memory",
+    ]
+    legacyKeys.forEach((key) => {
+      if (localStorage.getItem(key)) {
+        localStorage.removeItem(key)
+        if (process.env.NODE_ENV === "development") {
+          console.log("[storage] Removed legacy key:", key)
+        }
+      }
+    })
+
+    if (process.env.NODE_ENV === "development") {
+      console.log("[storage] Cleared namespace:", STORAGE_KEY)
+    }
+  } catch (error) {
+    console.error("[storage] Failed to clear namespace:", error)
+  }
+}
+
+export function clearAllUserStorage(): void {
+  if (typeof window === "undefined") return
+  try {
+    // Clear all adaptain-related keys
+    const keysToRemove: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (key && (key.startsWith("adaptain") || key.startsWith("adaptain_"))) {
+        keysToRemove.push(key)
+      }
+    }
+    keysToRemove.forEach((key) => {
+      localStorage.removeItem(key)
+      if (process.env.NODE_ENV === "development") {
+        console.log("[storage] Cleared on logout:", key)
+      }
+    })
+  } catch (error) {
+    console.error("[storage] Failed to clear all user storage:", error)
+  }
+}
 
 function getDefaultHistory(): StoredHistory {
   return {
